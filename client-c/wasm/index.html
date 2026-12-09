@@ -1306,7 +1306,7 @@
     </svg>
   </div>
 
-  <script src="popc.js"></script>
+  <script src="popc.js?v=20261209c"></script>
   <script>
     (function () {
       'use strict';
@@ -2181,7 +2181,7 @@
         window.requestAnimationFrame(rafLoop);
       }
 
-      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261209b'; } })]).then(function (results) {
+      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261209c'; } })]).then(function (results) {
         mod = results[1];
         cInit = mod.cwrap('popc_init', 'number', ['number', 'number']);
         cResize = mod.cwrap('popc_resize', null, ['number', 'number']);
