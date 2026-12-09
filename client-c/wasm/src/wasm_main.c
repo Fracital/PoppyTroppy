@@ -39,16 +39,22 @@
 #define POPC_MAX_FALL               1000.0f
 #define POPC_JUMP_VEL               -900.0f
 #define POPC_JUMP_ARC_MAX_X         500.0f
+#define POPC_MAX_AIR_VEL_X          500.0f
+#define POPC_AIR_STEER_SCALE        2.08f
 #define POPC_BASE_ACCEL             850.0f
 #define POPC_MOVE_FACTOR_X          240.0f
 #define POPC_MAX_VEL_X              800.0f
 #define POPC_RUN_SPEED              440.0f
 #define POPC_MIN_RUN_VEL            200.0f
+#define POPC_VEL_DAMPEN             0.6f
 #define POPC_WALK_SPEED             10.0f
 #define POPC_FRICTION_STOP          5000.0f
 #define POPC_FRICTION_ACCEL         1000.0f
 #define POPC_DEADZONE_X             19.2f
 #define POPC_DEADZONE_Y             75.6f
+#define POPC_SPIN_MIN_DX            96.0f
+#define POPC_SPIN_DEG_PER_SEC       384.0f
+#define POPC_NAV_CURSOR_OFFSET      85.0f
 
 /* Layer draw order: 0..5 behind characters, 6 (foreground) in front. */
 enum {
@@ -205,6 +211,8 @@ typedef struct {
 
     float walk_time;
     float jump_time;
+    bool spin_active;
+    float spin_angle;
     float npc_anim_time[POP_MAX_NPCS];
     float sim_elapsed;
     double fps_accum_time;
@@ -264,6 +272,12 @@ EM_JS(void, js_sync_quests, (const char *json_ptr), {
 EM_JS(void, js_set_muted, (int muted), {
     if (typeof window !== 'undefined' && typeof window.popcSetMuted === 'function') {
         window.popcSetMuted(muted !== 0);
+    }
+});
+
+EM_JS(void, js_update_nav_cursor, (int mode, float angle_deg, float dist_scale), {
+    if (typeof window !== 'undefined' && typeof window.popcUpdateNavCursor === 'function') {
+        window.popcUpdateNavCursor(mode, angle_deg, dist_scale);
     }
 });
 
@@ -464,6 +478,12 @@ EM_JS(void, js_draw_door_label, (float sx, float sy, const char *label_ptr), {
  * Helpers
  * ========================================================================= */
 
+static float clampf(float v, float lo, float hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
 static void copy_pop_str(pop_str_t s, char *dst, size_t cap) {
     if (!dst || cap == 0) return;
     if (!s.data || s.len == 0) {
@@ -544,7 +564,7 @@ static const popc_part_gaf_t *find_part_gaf(const char *key) {
 
 static void draw_avatar_instance(int target_slot, float sx, float sy, float scale,
                                  bool facing_left, PopAnimId anim_id, float anim_time,
-                                 bool is_speaking, const PopAvatarLook *look) {
+                                 bool is_speaking, float spin_deg, const PopAvatarLook *look) {
     if (!look) return;
 
     PopAnimPose pose;
@@ -562,7 +582,12 @@ static void draw_avatar_instance(int target_slot, float sx, float sy, float scal
     PopAvatarDrawCmd cmds[POP_AVATAR_MAX_CMDS];
     size_t cmd_count = pop_avatar_emit_draw_order(&g.rig, &pose, look, cmds, POP_AVATAR_MAX_CMDS);
 
-    if (target_slot < 0) {
+    bool do_spin = (fabsf(spin_deg) > 0.01f);
+    float spin_rad = spin_deg * (3.14159265f / 180.0f);
+    float cos_r = do_spin ? cosf(spin_rad) : 1.0f;
+    float sin_r = do_spin ? sinf(spin_rad) : 0.0f;
+
+    if (target_slot < 0 && !do_spin) {
         js_draw_avatar_shadow(target_slot, sx, sy, scale);
     }
 
@@ -574,9 +599,23 @@ static void draw_avatar_instance(int target_slot, float sx, float sy, float scal
     for (size_t i = 0; i < cmd_count; i++) {
         const PopAvatarDrawCmd *cmd = &cmds[i];
         if (cmd->kind == POP_DRAW_LIMB) {
+            float x0 = cmd->x0, y0 = cmd->y0;
+            float cx = cmd->cx, cy = cmd->cy;
+            float x1 = cmd->x1, y1 = cmd->y1;
+            if (do_spin) {
+                float rx0 = x0 * cos_r - y0 * sin_r;
+                float ry0 = x0 * sin_r + y0 * cos_r;
+                float rcx = cx * cos_r - cy * sin_r;
+                float rcy = cx * sin_r + cy * cos_r;
+                float rx1 = x1 * cos_r - y1 * sin_r;
+                float ry1 = x1 * sin_r + y1 * cos_r;
+                x0 = rx0; y0 = ry0;
+                cx = rcx; cy = rcy;
+                x1 = rx1; y1 = ry1;
+            }
             js_draw_avatar_limb(
                 target_slot, ox, oy, scale, flip_x,
-                cmd->x0, cmd->y0, cmd->cx, cmd->cy, cmd->x1, cmd->y1,
+                x0, y0, cx, cy, x1, y1,
                 cmd->line_width, (int)cmd->tint_rgb, (int)cmd->outline_rgb
             );
             continue;
@@ -601,9 +640,18 @@ static void draw_avatar_instance(int target_slot, float sx, float sy, float scal
         }
 
         const PopGafScene *S = &part->scene;
+        float draw_jx = cmd->x;
         float draw_jy = cmd->y;
+        float draw_rot = cmd->rot_deg;
         if (is_speaking && cmd->slot == POP_SLOT_MOUTH) {
             draw_jy += fabsf(sinf(anim_time * 16.0f)) * 2.2f;
+        }
+        if (do_spin) {
+            float rjx = draw_jx * cos_r - draw_jy * sin_r;
+            float rjy = draw_jx * sin_r + draw_jy * cos_r;
+            draw_jx = rjx;
+            draw_jy = rjy;
+            draw_rot += spin_deg;
         }
         for (size_t p_i = 0; p_i < S->placement_count; p_i++) {
             const PopGafPlacement *p = &S->placements[p_i];
@@ -614,7 +662,7 @@ static void draw_avatar_instance(int target_slot, float sx, float sy, float scal
             js_draw_avatar_part_gaf(
                 target_slot, key,
                 ox, oy, scale, flip_x,
-                cmd->x, draw_jy, cmd->rot_deg,
+                draw_jx, draw_jy, draw_rot,
                 p->a, p->b, p->c, p->d, p->tx, p->ty,
                 p->alpha, el->x, el->y, el->w, el->h,
                 el->pivot_x, el->pivot_y, el->scale,
@@ -1336,15 +1384,54 @@ static void draw_gaf_layer(int slot, float cam_x, float cam_y) {
         return;
     }
     const PopGafScene *L = &g.gaf_layers[slot];
+
+    /* Parallax depth factors: backdrop (0.35x cam X) and clouds (0.55x cam X + drift). */
+    float eff_cam_x = cam_x;
+    if (slot == POPC_LAYER_BACKDROP) {
+        eff_cam_x = g.scene.bounds.left + (cam_x - g.scene.bounds.left) * 0.35f;
+    } else if (slot == POPC_LAYER_CLOUDS) {
+        eff_cam_x = g.scene.bounds.left + (cam_x - g.scene.bounds.left) * 0.55f;
+    }
+
+    float scene_w = g.scene.bounds.right - g.scene.bounds.left;
+    if (scene_w < 1600.0f) scene_w = 1600.0f;
+    float cloud_span = scene_w + 500.0f;
+
     for (size_t i = 0; i < L->placement_count; i++) {
         const PopGafPlacement *p = &L->placements[i];
         if (p->element_index < 0 || (size_t)p->element_index >= L->element_count) {
             continue;
         }
         const PopGafAtlasElement *el = &L->elements[p->element_index];
+        float inv_scale = (el->scale > 0.0001f) ? (1.0f / el->scale) : 1.0f;
+        float sprite_w = el->w * inv_scale;
+        float sprite_h = el->h * inv_scale;
+
+        float tx = p->tx;
+        float ty = p->ty;
+        float phase = (float)(p->object_id & 0xFFu) * 0.73f + (float)i * 0.41f;
+
+        if (slot == POPC_LAYER_CLOUDS) {
+            if (sprite_w < 900.0f) {
+                float speed = 10.0f + (float)(i % 3u) * 4.5f;
+                float rel = (tx - (g.scene.bounds.left - 250.0f)) + g.sim_elapsed * speed;
+                float wrapped = fmodf(rel, cloud_span);
+                if (wrapped < 0.0f) wrapped += cloud_span;
+                tx = (g.scene.bounds.left - 250.0f) + wrapped;
+            } else {
+                tx += sinf(g.sim_elapsed * 0.14f + phase) * 26.0f;
+            }
+            ty += sinf(g.sim_elapsed * 0.72f + phase) * 3.5f;
+        } else if (slot >= POPC_LAYER_BACKGROUND && slot <= POPC_LAYER_INTERACTIVE3) {
+            /* Gentle bobbing on floating sky/blimp/flag props well above ground level. */
+            if (ty < g.scene_floor_y - 260.0f && sprite_w < 600.0f && sprite_h < 420.0f) {
+                ty += sinf(g.sim_elapsed * 1.35f + phase) * 4.5f;
+            }
+        }
+
         js_draw_gaf_sprite(
             p->a, p->b, p->c, p->d,
-            p->tx - cam_x, p->ty - cam_y,
+            tx - eff_cam_x, ty - cam_y,
             p->alpha,
             el->x, el->y, el->w, el->h,
             el->pivot_x, el->pivot_y,
@@ -1369,7 +1456,7 @@ static void render_carousel_avatars(void) {
         draw_avatar_instance(
             s, 130.0f, 285.0f, 0.78f,
             (s == 2), POP_ANIM_STAND, g.sim_elapsed + phase_off,
-            false, &g.quickpick_looks[indices[s]]
+            false, 0.0f, &g.quickpick_looks[indices[s]]
         );
     }
 }
@@ -1436,6 +1523,8 @@ int popc_init(int view_w, int view_h) {
     g.fps_display = 60.0f;
     g.fps_accum_time = 0.0;
     g.fps_accum_frames = 0;
+    g.spin_active = false;
+    g.spin_angle = 0.0f;
 
     bind_dom_handles();
     js_render_char_carousel(g.selected_char, (int)g.quickpick_count);
@@ -1594,6 +1683,8 @@ int popc_load_bundle(const char *island, const char *scene_name,
     g.click_move_active = false;
     g.walk_time = 0.0f;
     g.jump_time = 0.0f;
+    g.spin_active = false;
+    g.spin_angle = 0.0f;
     /* Stagger each NPC's initial animation phase so idle NPCs do not move in unison. */
     for (size_t i = 0; i < POP_MAX_NPCS; i++) {
         g.npc_anim_time[i] = (float)i * 0.6180339f * 1.7f;
@@ -2100,12 +2191,14 @@ static void step_player_physics_tick(float dt, bool want_kb_jump) {
     pl->prev_y = pl->y;
 
     bool controls_enabled = (g.active_modal == 0 && !g.dialog.active);
-    bool horiz_command = false;
-    float desired_ax = 0.0f;
-    float max_speed_x = POPC_RUN_SPEED;
+    bool move_to_target = false;
+    float target_dx = 0.0f;
+    bool air_steer_active = false;
+    float air_dx = 0.0f;
     bool trigger_jump = false;
-    bool mouse_jump = false;
-    float mouse_jump_dx = 0.0f;
+    bool ballistic_jump = false;
+    float jump_dx = 0.0f;
+    float jump_dy = 0.0f;
 
     if (controls_enabled) {
         int kb_dir = 0;
@@ -2113,83 +2206,118 @@ static void step_player_physics_tick(float dt, bool want_kb_jump) {
         if (g.key_right) kb_dir += 1;
 
         if (kb_dir != 0) {
-            horiz_command = true;
-            max_speed_x = POPC_RUN_SPEED;
-            float dir = (float)kb_dir;
-            if (pl->vx * dir < 0.0f) {
-                desired_ax = dir * (POPC_BASE_ACCEL + POPC_FRICTION_ACCEL);
-            } else {
-                desired_ax = dir * POPC_BASE_ACCEL * 1.5f;
-            }
+            move_to_target = true;
+            target_dx = (float)kb_dir * POPC_MOVE_FACTOR_X;
+            air_steer_active = true;
+            air_dx = target_dx;
         } else if (g.pointer_down) {
             float wx = g.pointer_canvas_x + g.render.camera_x;
             float wy = g.pointer_canvas_y + g.render.camera_y;
             float dx = wx - pl->x;
             float dy = wy - pl->y;
-            float adx = fabsf(dx);
-            if (adx > POPC_DEADZONE_X) {
-                horiz_command = true;
-                max_speed_x = POPC_MAX_VEL_X;
-                float scale = dx / POPC_MOVE_FACTOR_X;
-                if (scale > 2.5f) scale = 2.5f;
-                if (scale < -2.5f) scale = -2.5f;
-                desired_ax = POPC_BASE_ACCEL * scale;
-                if (pl->vx * dx < 0.0f) {
-                    desired_ax += (dx > 0.0f ? POPC_FRICTION_ACCEL : -POPC_FRICTION_ACCEL);
-                }
+            if (fabsf(dx) > POPC_DEADZONE_X) {
+                move_to_target = true;
+                target_dx = dx;
+                air_steer_active = true;
+                air_dx = dx;
             }
-            if (dy < -POPC_DEADZONE_Y && pl->grounded) {
+            if (pl->grounded && -dy > POPC_DEADZONE_Y &&
+                fabsf(-dy / (fabsf(dx) + 1.0f)) > 0.5f) {
                 trigger_jump = true;
-                mouse_jump = true;
-                mouse_jump_dx = dx;
+                ballistic_jump = true;
+                jump_dx = dx;
+                jump_dy = dy;
             }
         } else if (g.click_move_active) {
             float dx = g.click_target_x - pl->x;
             float dy = g.click_target_y - pl->y;
-            float adx = fabsf(dx);
-            if (adx <= POPC_DEADZONE_X) {
+            if (fabsf(dx) <= POPC_DEADZONE_X) {
                 g.click_move_active = false;
                 if (g.hovered_door < 0 && g.hovered_npc < 0) {
                     set_cursor_if_changed(POP_CURSOR_DEFAULT);
                 }
             } else {
-                horiz_command = true;
-                max_speed_x = POPC_RUN_SPEED;
-                float scale = dx / POPC_MOVE_FACTOR_X;
-                if (scale > 0.0f && scale < 0.45f) scale = 0.45f;
-                if (scale < 0.0f && scale > -0.45f) scale = -0.45f;
-                if (scale > 2.0f) scale = 2.0f;
-                if (scale < -2.0f) scale = -2.0f;
-                desired_ax = POPC_BASE_ACCEL * scale;
-                if (pl->vx * dx < 0.0f) {
-                    desired_ax += (dx > 0.0f ? POPC_FRICTION_ACCEL : -POPC_FRICTION_ACCEL);
-                }
-                if (dy < -POPC_DEADZONE_Y && pl->grounded) {
-                    trigger_jump = true;
-                    mouse_jump = true;
-                    mouse_jump_dx = dx;
-                }
+                move_to_target = true;
+                target_dx = dx;
+                air_steer_active = true;
+                air_dx = dx;
+            }
+            if (pl->grounded && -dy > POPC_DEADZONE_Y &&
+                fabsf(-dy / (fabsf(dx) + 1.0f)) > 0.5f) {
+                trigger_jump = true;
+                ballistic_jump = true;
+                jump_dx = dx;
+                jump_dy = dy;
             }
         }
 
         if (want_kb_jump && pl->grounded) {
             trigger_jump = true;
+            ballistic_jump = false;
         }
     }
 
-    if (horiz_command) {
-        pl->vx += desired_ax * dt;
-        if (pl->vx > max_speed_x) pl->vx = max_speed_x;
-        if (pl->vx < -max_speed_x) pl->vx = -max_speed_x;
-    } else {
-        /* Crisp Poptropica stopping on ground; gentle drag while airborne. */
-        float decel = (pl->grounded ? POPC_FRICTION_STOP : (POPC_FRICTION_ACCEL * 0.25f)) * dt;
-        if (fabsf(pl->vx) <= decel) {
-            pl->vx = 0.0f;
-        } else if (pl->vx > 0.0f) {
-            pl->vx -= decel;
+    if (pl->grounded) {
+        /* Line-by-line Poptropica.js CharacterMovementSystem.moveGround / moveGroundFriction. */
+        if (move_to_target) {
+            float factor = clampf(target_dx / POPC_MOVE_FACTOR_X, -1.0f, 1.0f);
+            float max_vx = POPC_MAX_VEL_X * fmaxf(0.5f, fabsf(factor));
+            if ((factor > 0.0f && pl->vx < 0.0f) || (factor < 0.0f && pl->vx > 0.0f)) {
+                pl->vx *= POPC_VEL_DAMPEN;
+            }
+            if (fabsf(pl->vx) < POPC_MIN_RUN_VEL) {
+                pl->vx = (factor < 0.0f) ? -POPC_MIN_RUN_VEL : POPC_MIN_RUN_VEL;
+            }
+            pl->vx += factor * POPC_BASE_ACCEL * dt;
+            pl->vx = clampf(pl->vx, -max_vx, max_vx);
         } else {
-            pl->vx += decel;
+            float decel = POPC_FRICTION_STOP * dt;
+            if (fabsf(pl->vx) <= decel) {
+                pl->vx = 0.0f;
+            } else if (pl->vx > 0.0f) {
+                pl->vx -= decel;
+            } else {
+                pl->vx += decel;
+            }
+        }
+    } else if (air_steer_active) {
+        /* Line-by-line Poptropica.js CharacterMovementSystem.moveAir direct steering. */
+        pl->vx = clampf(
+            clampf(air_dx, -POPC_MOVE_FACTOR_X, POPC_MOVE_FACTOR_X) * POPC_AIR_STEER_SCALE,
+            -POPC_MAX_AIR_VEL_X, POPC_MAX_AIR_VEL_X
+        );
+    }
+
+    if (trigger_jump && pl->grounded) {
+        if (ballistic_jump) {
+            /* Line-by-line Poptropica.js JumpState ballistic arc solve. */
+            float d = fabsf(jump_dx) + 32.0f;
+            float h = fmaxf(60.0f, -jump_dy);
+            float v = clampf(sqrtf(2.0f * POPC_GRAVITY * h + 180000.0f), 620.0f, 950.0f);
+            float v2 = v * v;
+            float v4 = v2 * v2;
+            float disc = fabsf(v4 - POPC_GRAVITY * (POPC_GRAVITY * d * d + 2.0f * h * v2));
+            float angle = atanf((v2 + sqrtf(disc)) / (POPC_GRAVITY * d));
+            pl->vx = cosf(angle) * v * (jump_dx < 0.0f ? -1.0f : 1.0f);
+            pl->vy = -sinf(angle) * v;
+            pl->grounded = false;
+            if (fabsf(jump_dx) >= POPC_SPIN_MIN_DX) {
+                g.spin_active = true;
+                g.spin_angle = 0.0f;
+            } else {
+                g.spin_active = false;
+                g.spin_angle = 0.0f;
+            }
+        } else {
+            pl->vy = POPC_JUMP_VEL;
+            pl->grounded = false;
+            if (fabsf(target_dx) >= POPC_SPIN_MIN_DX) {
+                g.spin_active = true;
+                g.spin_angle = 0.0f;
+            } else {
+                g.spin_active = false;
+                g.spin_angle = 0.0f;
+            }
         }
     }
 
@@ -2199,23 +2327,7 @@ static void step_player_physics_tick(float dt, bool want_kb_jump) {
         pl->facing_left = false;
     }
 
-    if (trigger_jump && pl->grounded) {
-        pl->vy = POPC_JUMP_VEL;
-        pl->grounded = false;
-        if (mouse_jump && fabsf(mouse_jump_dx) > POPC_DEADZONE_X) {
-            /* Give pointer-driven jumps a horizontal arc toward the cursor. */
-            float arc_vx = (mouse_jump_dx / POPC_MOVE_FACTOR_X) * POPC_RUN_SPEED;
-            if (arc_vx > POPC_JUMP_ARC_MAX_X) arc_vx = POPC_JUMP_ARC_MAX_X;
-            if (arc_vx < -POPC_JUMP_ARC_MAX_X) arc_vx = -POPC_JUMP_ARC_MAX_X;
-            pl->vx = arc_vx;
-            pl->facing_left = (arc_vx < 0.0f);
-        }
-    }
-
-    pl->vy += POPC_GRAVITY * dt;
-    if (pl->vy > POPC_MAX_FALL) {
-        pl->vy = POPC_MAX_FALL;
-    }
+    pl->vy = fminf(pl->vy + POPC_GRAVITY * dt, POPC_MAX_FALL);
 
     pl->x += pl->vx * dt;
     pl->y += pl->vy * dt;
@@ -2228,8 +2340,17 @@ static void step_player_physics_tick(float dt, bool want_kb_jump) {
     bool was_airborne = !pl->grounded;
     float pre_land_vy = pl->vy;
     resolve_player_hit_mask(pl->prev_x, pl->prev_y);
-    if (was_airborne && pre_land_vy > 180.0f && pl->grounded) {
-        js_play_sfx("effects/ls_concrete_01.mp3");
+    if (pl->grounded) {
+        g.spin_active = false;
+        g.spin_angle = 0.0f;
+        if (was_airborne && pre_land_vy > 180.0f) {
+            js_play_sfx("effects/ls_concrete_01.mp3");
+        }
+    } else if (g.spin_active) {
+        g.spin_angle += POPC_SPIN_DEG_PER_SEC * dt;
+        if (g.spin_angle >= 360.0f) {
+            g.spin_angle -= 360.0f;
+        }
     }
 }
 
@@ -2250,12 +2371,14 @@ void popc_frame(double raw_dt) {
 
     if (g.screen == POP_SCREEN_TITLE ||
         (g.screen == POP_SCREEN_LOGIN && g.login_return_screen == POP_SCREEN_TITLE)) {
+        js_update_nav_cursor(0, 0.0f, 0.0f);
         js_begin_frame(g.view_w, g.view_h);
         render_carousel_avatars();
         return;
     }
 
     if (g.screen != POP_SCREEN_WORLD || !g.scene_loaded) {
+        js_update_nav_cursor(0, 0.0f, 0.0f);
         js_begin_frame(g.view_w, g.view_h);
         return;
     }
@@ -2435,7 +2558,7 @@ void popc_frame(double raw_dt) {
             npc_facing_left,
             patrolling ? POP_ANIM_WALK : POP_ANIM_STAND,
             g.npc_anim_time[i],
-            speaking, nlook
+            speaking, 0.0f, nlook
         );
     }
 
@@ -2451,10 +2574,12 @@ void popc_frame(double raw_dt) {
     }
     bool player_speaking = (g.dialog.active && !g.dialog.has_choices &&
                             strcmp(g.dialog.speaker_id, "player") == 0);
+    float player_screen_x = g.render.player_x - cam_x;
+    float player_screen_y = g.render.player_y - cam_y;
     draw_avatar_instance(
-        -1, g.render.player_x - cam_x, g.render.player_y - cam_y, g.rig.scale,
+        -1, player_screen_x, player_screen_y, g.rig.scale,
         g.eng.player.facing_left, pl_anim, pl_time,
-        player_speaking, &g.player_look
+        player_speaking, g.spin_active ? -g.spin_angle : 0.0f, &g.player_look
     );
 
     /* Real Poptropica foreground GAF layer on top of characters. */
@@ -2465,6 +2590,26 @@ void popc_frame(double raw_dt) {
     if (!g.dialog.active && active_door >= 0 && (size_t)active_door < g.door_count) {
         const popc_door_view_t *D = &g.doors[active_door];
         js_draw_door_label(D->x - cam_x, D->y - cam_y, D->label);
+    }
+
+    /* Line-by-line Poptropica.js NavigationArrowSystem cursor telemetry. */
+    {
+        float d = g.pointer_canvas_x - player_screen_x;
+        float c = g.pointer_canvas_y - player_screen_y;
+        float offset = POPC_NAV_CURSOR_OFFSET;
+        float angle_deg = atan2f(c, d) * 180.0f / 3.14159265f;
+        float dist_scale = fminf(7.0f, sqrtf(d * d + c * c) / 100.0f);
+        int nav_mode = 1;
+        if (g.active_modal != 0 || g.dialog.active ||
+            g.hovered_door >= 0 || g.hovered_npc >= 0 ||
+            (fabsf(d) < offset * 0.25f && fabsf(c) <= offset)) {
+            nav_mode = 0;
+        } else if (c < -offset) {
+            nav_mode = 2;
+        } else if (c > offset && fabsf(d) < offset) {
+            nav_mode = 3;
+        }
+        js_update_nav_cursor(nav_mode, angle_deg, dist_scale);
     }
 
     push_word_balloon_to_dom(cam_x, cam_y);
