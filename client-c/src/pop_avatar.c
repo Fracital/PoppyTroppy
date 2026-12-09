@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define POP_DEG_TO_RAD 0.017453292519943295f
+#define POP_PI 3.14159265358979323846f
 
 static void copy_slice(pop_str_t s, char *dst, size_t cap) {
     if (!dst || cap == 0) {
@@ -552,7 +552,7 @@ void pop_anim_sample(const PopRig *rig, const PopAnimSet *anims, PopAnimId anim_
         }
     }
 
-    /* Apply springConfig.xml child joint offsets in dependency order. */
+    /* Apply springConfig.xml child joint offsets (matches Poptropica SpringSystem). */
     if (rig) {
         for (size_t i = 0; i < rig->spring_count; i++) {
             const PopSpringDef *sp = &rig->springs[i];
@@ -561,18 +561,9 @@ void pop_anim_sample(const PopRig *rig, const PopAnimSet *anims, PopAnimId anim_
             }
             const PopJointTransform *L = &out_pose->joints[sp->leader];
             PopJointTransform *P = &out_pose->joints[sp->part];
-            if (sp->rotate_by_leader && fabsf(L->rot_deg) > 0.001f) {
-                float rad = L->rot_deg * POP_DEG_TO_RAD;
-                float c = cosf(rad);
-                float s = sinf(rad);
-                P->x = L->x + sp->offset_x * c - sp->offset_y * s;
-                P->y = L->y + sp->offset_x * s + sp->offset_y * c;
-                P->rot_deg = L->rot_deg;
-            } else {
-                P->x = L->x + sp->offset_x;
-                P->y = L->y + sp->offset_y;
-                P->rot_deg = sp->rotate_by_leader ? L->rot_deg : 0.0f;
-            }
+            P->x = L->x + sp->offset_x;
+            P->y = L->y + sp->offset_y;
+            P->rot_deg = sp->rotate_by_leader ? L->rot_deg : 0.0f;
         }
     }
 }
@@ -606,7 +597,14 @@ static void set_part_if_present(const pop_xml_node_t *skin_node, const char *tag
         return;
     }
     pop_str_t val = pop_str_trim(ch->text);
-    if (val.len == 0 || pop_str_eq(val, "empty") || pop_str_eq(val, "none")) {
+    if (val.len == 0) {
+        /* Keep default eyes/mouth when npcs.xml has blank <eyes></eyes> or <mouth></mouth>. */
+        if (slot != POP_SLOT_EYES && slot != POP_SLOT_MOUTH) {
+            look->parts[slot][0] = '\0';
+        }
+        return;
+    }
+    if (pop_str_eq(val, "empty") || pop_str_eq(val, "none")) {
         look->parts[slot][0] = '\0';
         return;
     }
@@ -744,7 +742,15 @@ bool pop_avatar_parse_look_string(const char *look_str, PopAvatarLook *out_look)
                 if (pop_str_to_u32(tok, &uval)) out_look->hair_color = uval & 0xFFFFFFu;
                 break;
             case 5:
-                if (!empty) copy_slice(tok, out_look->parts[POP_SLOT_EYES], sizeof(out_look->parts[0]));
+                if (!empty) {
+                    if (pop_str_eq(tok, "eyes") || pop_str_eq(tok, "zombie") ||
+                        pop_str_eq(tok, "drone") || pop_str_eq(tok, "eyes_omegon") ||
+                        pop_str_eq(tok, "hypnotized")) {
+                        copy_slice(tok, out_look->parts[POP_SLOT_EYES], sizeof(out_look->parts[0]));
+                    } else {
+                        copy_slice(tok, out_look->eye_state, sizeof(out_look->eye_state));
+                    }
+                }
                 break;
             case 6:
                 if (empty) out_look->parts[POP_SLOT_MARKS][0] = '\0';
@@ -823,21 +829,18 @@ static void emit_limb_cmd(const PopRig *rig, const PopAnimPose *pose,
     float dx = p1->x - p0->x;
     float dy = p1->y - p0->y;
     float dist = sqrtf(dx * dx + dy * dy);
-    float mx = (p0->x + p1->x) * 0.5f;
-    float my = (p0->y + p1->y) * 0.5f;
 
-    float cx = mx;
-    float cy = my;
+    /* Exact Poptropica DrawLimbSystem quadratic Bezier control point from shoulder/hip. */
+    float cx = (p0->x + p1->x) * 0.5f;
+    float cy = (p0->y + p1->y) * 0.5f;
     if (dist > 0.001f) {
-        float ratio = dist / max_dist;
-        if (ratio > 1.0f) ratio = 1.0f;
-        float bend = (1.0f - ratio) * fabsf(offset);
-        /* Perpendicular vector pointing +X (back) when limb hangs down (+Y). */
-        float nx = dy / dist;
-        float ny = -dx / dist;
-        float sign = bend_fwd ? -1.0f : 1.0f;
-        cx = mx + nx * bend * sign;
-        cy = my + ny * bend * sign;
+        float angle = atan2f(dy, dx) + POP_PI;
+        if (dist < max_dist) {
+            float bend = (POP_PI * 0.5f) * ((max_dist - dist) / max_dist);
+            angle += bend_fwd ? bend : -bend;
+        }
+        cx = p0->x + offset * cosf(angle);
+        cy = p0->y + offset * sinf(angle);
     }
 
     PopAvatarDrawCmd *cmd = &out_cmds[(*io_count)++];
@@ -853,8 +856,8 @@ static void emit_limb_cmd(const PopRig *rig, const PopAnimPose *pose,
     cmd->cy = cy;
     cmd->x1 = p1->x;
     cmd->y1 = p1->y;
-    /* Rig-space stroke thickness matching Poptropica 4px screen stroke at 0.36 scale. */
-    cmd->line_width = lw * 2.75f;
+    /* Rig-space stroke thickness from drawLimbConfig.xml (default 4.0). */
+    cmd->line_width = lw;
 }
 
 static void emit_part_cmd(const PopAnimPose *pose, const PopAvatarLook *look,
@@ -894,41 +897,38 @@ size_t pop_avatar_emit_draw_order(const PopRig *rig, const PopAnimPose *pose,
     }
     size_t n = 0;
 
-    /* 1. Back pack and off-hand item2. */
-    emit_part_cmd(pose, look, POP_SLOT_PACK,  POP_JOINT_PACK,  POP_TINT_NONE, out_cmds, &n, max_cmds);
+    /* Exact Poptropica human.bundle.xml /rigDefault.xml z-order: */
+    /* 1. Off-hand item2, back arm (arm2 -> hand2), pack, hair. */
     emit_part_cmd(pose, look, POP_SLOT_ITEM2, POP_JOINT_ITEM2, POP_TINT_NONE, out_cmds, &n, max_cmds);
-
-    /* 2. Back arm curve (arm2 -> hand2) + hand2 GAF sprite. */
     emit_limb_cmd(rig, pose, POP_JOINT_ARM2, POP_JOINT_HAND2, look->skin_color, out_cmds, &n, max_cmds);
     emit_part_cmd(pose, look, POP_SLOT_HAND, POP_JOINT_HAND2, POP_TINT_SKIN, out_cmds, &n, max_cmds);
+    emit_part_cmd(pose, look, POP_SLOT_PACK, POP_JOINT_PACK,  POP_TINT_NONE, out_cmds, &n, max_cmds);
+    emit_part_cmd(pose, look, POP_SLOT_HAIR, POP_JOINT_HAIR,  POP_TINT_HAIR, out_cmds, &n, max_cmds);
 
-    /* 3. Back leg curve (leg2 -> foot2) + foot2 GAF sprite. */
+    /* 2. Back leg (leg2 -> foot2) and front leg (leg1 -> foot1) under torso/pants. */
     emit_limb_cmd(rig, pose, POP_JOINT_LEG2, POP_JOINT_FOOT2, look->skin_color, out_cmds, &n, max_cmds);
     emit_part_cmd(pose, look, POP_SLOT_FOOT, POP_JOINT_FOOT2, POP_TINT_SKIN, out_cmds, &n, max_cmds);
+    emit_limb_cmd(rig, pose, POP_JOINT_LEG1, POP_JOINT_FOOT1, look->skin_color, out_cmds, &n, max_cmds);
+    emit_part_cmd(pose, look, POP_SLOT_FOOT, POP_JOINT_FOOT1, POP_TINT_SKIN, out_cmds, &n, max_cmds);
 
-    /* 4. bodySkin + pants + shirt + overpants + overshirt GAF sprites. */
+    /* 3. bodySkin + pants + shirt + overpants + overshirt on body joint. */
     emit_part_cmd(pose, look, POP_SLOT_BODYSKIN,  POP_JOINT_BODY, POP_TINT_SKIN, out_cmds, &n, max_cmds);
     emit_part_cmd(pose, look, POP_SLOT_PANTS,     POP_JOINT_BODY, POP_TINT_NONE, out_cmds, &n, max_cmds);
     emit_part_cmd(pose, look, POP_SLOT_SHIRT,     POP_JOINT_BODY, POP_TINT_NONE, out_cmds, &n, max_cmds);
     emit_part_cmd(pose, look, POP_SLOT_OVERPANTS, POP_JOINT_BODY, POP_TINT_NONE, out_cmds, &n, max_cmds);
     emit_part_cmd(pose, look, POP_SLOT_OVERSHIRT, POP_JOINT_BODY, POP_TINT_NONE, out_cmds, &n, max_cmds);
 
-    /* 5. Front leg curve (leg1 -> foot1) + foot1 GAF sprite. */
-    emit_limb_cmd(rig, pose, POP_JOINT_LEG1, POP_JOINT_FOOT1, look->skin_color, out_cmds, &n, max_cmds);
-    emit_part_cmd(pose, look, POP_SLOT_FOOT, POP_JOINT_FOOT1, POP_TINT_SKIN, out_cmds, &n, max_cmds);
-
-    /* 6. headSkin -> hair -> marks -> mouth -> eyes -> facial (so face & hats stay visible). */
+    /* 4. headSkin -> marks -> eyes -> mouth -> facial on head joint (eyes/mouth untinted). */
     emit_part_cmd(pose, look, POP_SLOT_HEADSKIN, POP_JOINT_HEAD, POP_TINT_SKIN, out_cmds, &n, max_cmds);
-    emit_part_cmd(pose, look, POP_SLOT_HAIR,     POP_JOINT_HAIR, POP_TINT_HAIR, out_cmds, &n, max_cmds);
     emit_part_cmd(pose, look, POP_SLOT_MARKS,    POP_JOINT_HEAD, POP_TINT_NONE, out_cmds, &n, max_cmds);
-    emit_part_cmd(pose, look, POP_SLOT_MOUTH,    POP_JOINT_HEAD, POP_TINT_NONE, out_cmds, &n, max_cmds);
     emit_part_cmd(pose, look, POP_SLOT_EYES,     POP_JOINT_HEAD, POP_TINT_NONE, out_cmds, &n, max_cmds);
+    emit_part_cmd(pose, look, POP_SLOT_MOUTH,    POP_JOINT_HEAD, POP_TINT_NONE, out_cmds, &n, max_cmds);
     emit_part_cmd(pose, look, POP_SLOT_FACIAL,   POP_JOINT_HEAD, POP_TINT_NONE, out_cmds, &n, max_cmds);
 
-    /* 7. Front arm curve (arm1 -> hand1) + hand1 + item GAF sprites. */
+    /* 5. Front item, front arm (arm1 -> hand1) + hand1 on top. */
+    emit_part_cmd(pose, look, POP_SLOT_ITEM, POP_JOINT_ITEM,  POP_TINT_NONE, out_cmds, &n, max_cmds);
     emit_limb_cmd(rig, pose, POP_JOINT_ARM1, POP_JOINT_HAND1, look->skin_color, out_cmds, &n, max_cmds);
     emit_part_cmd(pose, look, POP_SLOT_HAND, POP_JOINT_HAND1, POP_TINT_SKIN, out_cmds, &n, max_cmds);
-    emit_part_cmd(pose, look, POP_SLOT_ITEM, POP_JOINT_ITEM,  POP_TINT_NONE, out_cmds, &n, max_cmds);
 
     return n;
 }

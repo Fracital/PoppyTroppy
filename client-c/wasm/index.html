@@ -359,9 +359,10 @@
     .pop-char-canvas {
       position: relative;
       z-index: 2;
-      width: 240px;
-      height: 320px;
-      max-height: 106%;
+      width: 100%;
+      height: 100%;
+      max-width: 260px;
+      max-height: 290px;
       object-fit: contain;
       filter: drop-shadow(0 6px 4px rgba(16, 48, 88, 0.14));
       pointer-events: none;
@@ -372,24 +373,14 @@
       z-index: 1;
       width: 118px;
       height: 22px;
-      margin-top: -54px;
+      margin-top: -46px;
       border-radius: 50%;
       background: rgba(145, 168, 194, 0.42);
       pointer-events: none;
     }
 
     .pop-char-name {
-      position: absolute;
-      bottom: 42px;
-      left: 50%;
-      transform: translateX(-50%);
-      z-index: 4;
-      font-family: 'BillyBold', 'Montserrat', sans-serif;
-      font-size: 14px;
-      font-weight: 700;
-      color: #2B62A8;
-      letter-spacing: 0.03em;
-      pointer-events: none;
+      display: none;
     }
 
     .pop-play-btn {
@@ -563,6 +554,25 @@
       letter-spacing: 0.04em;
     }
 
+    #popBootSplash {
+      position: absolute;
+      inset: 0;
+      z-index: 28;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #000000;
+      overflow: hidden;
+    }
+
+    #popBootSplash img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background: #000000;
+      pointer-events: none;
+    }
+
     #popLoadingOverlay {
       position: absolute;
       inset: 0;
@@ -571,7 +581,7 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      background: #1898F0;
+      background: #000000;
       overflow: hidden;
     }
 
@@ -581,7 +591,7 @@
       width: 100%;
       height: 100%;
       object-fit: contain;
-      background: #1898F0;
+      background: #000000;
       pointer-events: none;
     }
 
@@ -627,7 +637,7 @@
       display: none;
     }
 
-    /* 1:1 Poptropica In-Game HUD: top-right white hamburger + bottom-right +1500 SAVE */
+    /* 1:1 Poptropica In-Game HUD: floating 3-bar menu + slide-out icon bar + Star/Quests + SAVE medallion */
     #popWorldHud {
       position: absolute;
       inset: 0;
@@ -642,70 +652,291 @@
       top: 14px;
       right: 16px;
       width: 44px;
-      height: 44px;
-      border-radius: 12px;
-      border: 2.5px solid rgba(15, 42, 82, 0.72);
-      background: #FFFFFF;
-      box-shadow: 0 3px 8px rgba(0, 0, 0, 0.28);
+      height: 40px;
+      border: 0;
+      background: transparent;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 5px;
+      gap: 6px;
       padding: 0;
+      filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.36));
       transition: transform 100ms ease;
+      z-index: 4;
     }
 
     .pop-hamburger-btn:hover {
-      transform: scale(1.06);
+      transform: scale(1.08);
     }
 
     .pop-hamburger-bar {
       display: block;
-      width: 22px;
-      height: 3.5px;
-      border-radius: 2px;
-      background: #1C2E4A;
+      width: 32px;
+      height: 7px;
+      border-radius: 999px;
+      background: #FFFFFF;
+      border: 2px solid #2B3A4A;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
     }
 
-    .pop-save-btn {
-      pointer-events: auto;
+    .pop-hud-tray {
+      pointer-events: none;
       position: absolute;
-      right: 16px;
-      bottom: 14px;
-      height: 42px;
-      padding: 0 16px 0 10px;
+      top: 10px;
+      right: 68px;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 6px 12px;
       border-radius: 999px;
+      background: linear-gradient(180deg, rgba(28, 140, 248, 0.92) 0%, rgba(10, 98, 208, 0.94) 100%);
       border: 3px solid #FFFFFF;
-      background: linear-gradient(180deg, #32A2FF 0%, #1C8CF8 52%, #0A62D0 100%);
-      box-shadow: 0 4px 12px rgba(8, 42, 98, 0.42);
-      color: #FFFFFF;
-      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
-      font-size: 16px;
-      letter-spacing: 0.04em;
-      display: inline-flex;
+      box-shadow: 0 6px 16px rgba(8, 36, 78, 0.38);
+      opacity: 0;
+      transform: translateX(22px) scale(0.94);
+      transition: opacity 150ms ease, transform 160ms ease;
+      z-index: 3;
+    }
+
+    .pop-hud-tray.is-open {
+      pointer-events: auto;
+      opacity: 1;
+      transform: translateX(0) scale(1);
+    }
+
+    .pop-tray-item {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
       align-items: center;
-      gap: 7px;
+      gap: 3px;
+      color: #FFFFFF;
       transition: transform 100ms ease;
     }
 
-    .pop-save-btn:hover {
-      transform: scale(1.05);
+    .pop-tray-item:hover {
+      transform: translateY(-2px) scale(1.06);
     }
 
-    .pop-save-coin {
-      width: 24px;
-      height: 24px;
+    .pop-tray-circle {
+      width: 42px;
+      height: 42px;
       border-radius: 50%;
-      background: radial-gradient(circle at 35% 30%, #FFF176, #F5B400 72%, #C47F00);
-      border: 2px solid #FFF8D6;
-      color: #8A5200;
-      font-size: 13px;
-      font-weight: 800;
+      border: 3px solid #FFFFFF;
+      background: linear-gradient(180deg, #43B4FF 0%, #1C8CF8 52%, #0A62D0 100%);
+      box-shadow: 0 3px 6px rgba(7, 36, 84, 0.35), inset 0 2px 0 rgba(255, 255, 255, 0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .pop-tray-item.is-muted .pop-tray-circle {
+      background: linear-gradient(180deg, #94A3B8 0%, #64748B 100%);
+    }
+
+    .pop-tray-label {
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 11px;
+      letter-spacing: 0.03em;
+      color: #FFFFFF;
+      text-shadow: 0 1px 2px rgba(8, 32, 72, 0.85);
+      line-height: 1;
+    }
+
+    .pop-hud-bottom-right {
+      position: absolute;
+      right: 16px;
+      bottom: 14px;
+      display: flex;
+      align-items: flex-end;
+      gap: 12px;
+      pointer-events: none;
+    }
+
+    .pop-star-btn {
+      pointer-events: auto;
+      position: relative;
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      border: 3.5px solid #FFFFFF;
+      background: linear-gradient(180deg, #3EB0FF 0%, #1B8BF0 52%, #0C66C8 100%);
+      box-shadow: 0 5px 12px rgba(8, 42, 98, 0.44), inset 0 3px 0 rgba(255, 255, 255, 0.45);
       display: inline-flex;
       align-items: center;
       justify-content: center;
+      padding: 0;
+      transition: transform 110ms ease;
+    }
+
+    .pop-star-btn:hover {
+      transform: scale(1.07);
+    }
+
+    .pop-save-medallion {
+      pointer-events: auto;
+      position: relative;
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      border: 3.5px solid #FFFFFF;
+      background: linear-gradient(180deg, #3EB0FF 0%, #1B8BF0 52%, #0C66C8 100%);
+      box-shadow: 0 5px 14px rgba(8, 42, 98, 0.46), inset 0 3px 0 rgba(255, 255, 255, 0.45);
+      color: #FFFFFF;
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 6px 0 0;
+      transition: transform 110ms ease;
+    }
+
+    .pop-save-medallion:hover {
+      transform: scale(1.07);
+    }
+
+    .pop-save-ribbon {
+      position: absolute;
+      top: -18px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px 8px 2px 5px;
+      border-radius: 999px;
+      border: 2px solid #FFFFFF;
+      background: linear-gradient(180deg, #FFB324 0%, #F57C00 100%);
+      box-shadow: 0 2px 5px rgba(10, 28, 52, 0.35);
+      color: #FFFFFF;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 12px;
+      line-height: 1.1;
+      white-space: nowrap;
+      text-shadow: 0 1px 0 rgba(120, 48, 0, 0.7);
+      pointer-events: none;
+    }
+
+    .pop-save-text {
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 14px;
+      letter-spacing: 0.04em;
       line-height: 1;
+      text-shadow: 0 1px 0 rgba(7, 46, 102, 0.8);
+    }
+
+    /* Real Comic Word Balloon Overlay */
+    #popWordBalloon {
+      position: absolute;
+      z-index: 16;
+      display: none;
+      max-width: 310px;
+      min-width: 150px;
+      transform: translate(-50%, -100%);
+      pointer-events: auto;
+    }
+
+    .pop-balloon-box {
+      position: relative;
+      background: #FFFFFF;
+      border: 3px solid #1F2A38;
+      border-radius: 20px;
+      padding: 12px 16px;
+      box-shadow: 0 6px 16px rgba(10, 28, 52, 0.28);
+      color: #111827;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 17px;
+      line-height: 1.25;
+      text-align: center;
+    }
+
+    .pop-balloon-hint {
+      display: block;
+      margin-top: 6px;
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 10px;
+      color: #3B82F6;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .pop-balloon-tail {
+      position: absolute;
+      left: 50%;
+      bottom: -15px;
+      transform: translateX(-50%);
+      width: 24px;
+      height: 16px;
+      pointer-events: none;
+    }
+
+    .pop-balloon-choices {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      min-width: 220px;
+    }
+
+    .pop-choice-btn {
+      width: 100%;
+      padding: 8px 14px;
+      border-radius: 14px;
+      border: 2.5px solid #FFFFFF;
+      background: linear-gradient(180deg, #32A2FF 0%, #1C8CF8 52%, #0A62D0 100%);
+      box-shadow: 0 3px 8px rgba(8, 42, 98, 0.32);
+      color: #FFFFFF;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 15px;
+      line-height: 1.2;
+      text-align: center;
+      transition: transform 90ms ease, filter 90ms ease;
+    }
+
+    .pop-choice-btn:hover {
+      transform: scale(1.03);
+      filter: brightness(1.08);
+    }
+
+    .pop-quest-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin: 0 0 14px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+
+    .pop-quest-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: 12px;
+      background: #FFFFFF;
+      border: 2px solid #93C5FD;
+      font-size: 13px;
+      font-weight: 700;
+      color: #0F4A9C;
+    }
+
+    .pop-quest-badge {
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      letter-spacing: 0.04em;
+      background: #DBEAFE;
+      color: #1D4ED8;
+    }
+
+    .pop-quest-badge.is-done {
+      background: #DCFCE7;
+      color: #15803D;
     }
 
     .pop-island-grid {
@@ -876,6 +1107,11 @@
         </div>
       </div>
 
+      <!-- Initial Boot Splash matching /pop/ loader-background.jpg -->
+      <div id="popBootSplash" role="status" aria-live="polite">
+        <img id="popBootSplashImg" draggable="false" alt="Loading Poptropica" />
+      </div>
+
       <!-- 1:1 Poptropica Transition Splash Loading Overlay (driven by C) -->
       <div id="popLoadingOverlay" role="status" aria-live="polite">
         <img id="popLoadingArt" class="pop-loading-art" draggable="false" alt="Loading" />
@@ -891,7 +1127,10 @@
         </div>
       </div>
 
-      <!-- 1:1 Poptropica In-Game HUD: white rounded 3-bar hamburger + +1500 SAVE -->
+      <!-- Real Comic Word Balloon Overlay (positioned by C every frame) -->
+      <div id="popWordBalloon" aria-live="polite"></div>
+
+      <!-- 1:1 Poptropica In-Game HUD: floating 3-bar menu + slide-out icon bar + Star/Quests + SAVE medallion -->
       <div id="popWorldHud">
         <button class="pop-hamburger-btn" type="button" title="Menu" aria-label="Menu" data-pop-event="12" data-pop-clickable="1">
           <span class="pop-hamburger-bar"></span>
@@ -899,10 +1138,93 @@
           <span class="pop-hamburger-bar"></span>
         </button>
 
-        <button id="popHudSaveBtn" class="pop-save-btn" type="button" data-pop-event="2" data-pop-clickable="1">
-          <span class="pop-save-coin" aria-hidden="true">C</span>
-          <span>+1500 SAVE</span>
-        </button>
+        <div id="popHudMenuTray" class="pop-hud-tray" role="toolbar" aria-label="Game Menu">
+          <button class="pop-tray-item" type="button" data-pop-event="10" data-pop-clickable="1" title="Island Map">
+            <span class="pop-tray-circle" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21 3 6" />
+                <line x1="9" y1="3" x2="9" y2="18" />
+                <line x1="15" y1="6" x2="15" y2="21" />
+              </svg>
+            </span>
+            <span class="pop-tray-label">MAP</span>
+          </button>
+
+          <button class="pop-tray-item" type="button" data-pop-event="11" data-pop-clickable="1" title="Items">
+            <span class="pop-tray-circle" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 10a7 7 0 0 1 14 0v9a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-9z" />
+                <path d="M9 10V6a3 3 0 0 1 6 0v4" />
+                <rect x="8" y="13" width="8" height="4" rx="1" />
+              </svg>
+            </span>
+            <span class="pop-tray-label">ITEMS</span>
+          </button>
+
+          <button class="pop-tray-item" type="button" data-pop-event="16" data-pop-clickable="1" title="Costumizer">
+            <span class="pop-tray-circle" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M7 4l3 2h4l3-2 4 4-3 3v9H6v-9L3 8l4-4z" />
+              </svg>
+            </span>
+            <span class="pop-tray-label">OUTFIT</span>
+          </button>
+
+          <button id="popHudSoundBtn" class="pop-tray-item" type="button" data-pop-event="15" data-pop-clickable="1" title="Sound">
+            <span class="pop-tray-circle" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="#FFFFFF" />
+                <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+                <path d="M18.5 5.5a9 9 0 0 1 0 13" />
+              </svg>
+            </span>
+            <span class="pop-tray-label">SOUND</span>
+          </button>
+
+          <button class="pop-tray-item" type="button" data-pop-event="2" data-pop-clickable="1" title="Log In">
+            <span class="pop-tray-circle" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="8" r="4" />
+                <path d="M4 20c1.5-4 5-6 8-6s6.5 2 8 6" />
+              </svg>
+            </span>
+            <span class="pop-tray-label">LOG IN</span>
+          </button>
+
+          <button class="pop-tray-item" type="button" data-pop-event="30" data-pop-clickable="1" title="Title Screen">
+            <span class="pop-tray-circle" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 10.5L12 3l9 7.5" />
+                <path d="M5 9.5V20h14V9.5" />
+              </svg>
+            </span>
+            <span class="pop-tray-label">TITLE</span>
+          </button>
+        </div>
+
+        <div class="pop-hud-bottom-right">
+          <button id="popHudQuestsBtn" class="pop-star-btn" type="button" title="Quests" aria-label="Quests" data-pop-event="14" data-pop-clickable="1">
+            <svg viewBox="0 0 40 40" width="32" height="32" aria-hidden="true">
+              <polygon points="20,3 24.5,12.2 34.7,11.5 29,20 34.7,28.5 24.5,27.8 20,37 15.5,27.8 5.3,28.5 11,20 5.3,11.5 15.5,12.2" fill="#FFFFFF" stroke="#0C4A9E" stroke-width="1.8" stroke-linejoin="round" />
+            </svg>
+          </button>
+
+          <button id="popHudSaveBtn" class="pop-save-medallion" type="button" title="Save Progress" aria-label="Save Progress (+1500 Credits)" data-pop-event="2" data-pop-clickable="1">
+            <span class="pop-save-ribbon" aria-hidden="true">
+              <svg viewBox="0 0 22 18" width="18" height="15">
+                <ellipse cx="9" cy="13" rx="7" ry="3.5" fill="#22A83B" stroke="#0B5D1E" stroke-width="1.3" />
+                <ellipse cx="9" cy="9.5" rx="7" ry="3.5" fill="#36D152" stroke="#0B5D1E" stroke-width="1.3" />
+                <ellipse cx="11" cy="6" rx="7" ry="3.5" fill="#6BF07A" stroke="#0B5D1E" stroke-width="1.3" />
+              </svg>
+              <span>+1500</span>
+            </span>
+            <svg viewBox="0 0 24 22" width="22" height="20" aria-hidden="true">
+              <path d="M12 2v11m0 0l-5-5m5 5l5-5" fill="none" stroke="#FFFFFF" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M4 18h16" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" />
+            </svg>
+            <span class="pop-save-text">SAVE</span>
+          </button>
+        </div>
       </div>
 
       <!-- Map Modal -->
@@ -936,19 +1258,28 @@
         </div>
       </div>
 
-      <!-- Menu Drawer Modal (Map, Backpack, Login, Title Screen) -->
-      <div id="popMenuModal" class="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Menu">
+      <!-- Quests Panel Modal -->
+      <div id="popQuestsModal" class="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Quests">
         <div class="pop-modal-card">
-          <h2 class="pop-modal-title">Menu</h2>
-          <p style="text-align:center;margin:0 0 14px;font-size:15px;">Player: <strong id="popMenuPlayerName">Pumpkin Smash</strong></p>
-          <div class="pop-island-grid">
-            <button class="pop-island-btn" type="button" data-pop-event="10" data-pop-clickable="1">Island Map</button>
-            <button class="pop-island-btn" type="button" data-pop-event="11" data-pop-clickable="1">Backpack</button>
-            <button class="pop-island-btn" type="button" data-pop-event="2" data-pop-clickable="1">Log In / Save</button>
-            <button class="pop-island-btn" type="button" data-pop-event="30" data-pop-clickable="1">Title Screen</button>
+          <h2 class="pop-modal-title">Quests</h2>
+          <div id="popQuestsList" class="pop-quest-list"></div>
+          <div class="pop-modal-actions">
+            <button class="pop-btn-blue" type="button" data-pop-event="13" data-pop-clickable="1">CLOSE</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Costumizer Modal -->
+      <div id="popCostumizerModal" class="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Costumizer">
+        <div class="pop-modal-card">
+          <h2 class="pop-modal-title">Costumizer</h2>
+          <p style="text-align:center;margin:0 0 14px;font-size:15px;">Current Look: <strong id="popCostumeName">Poptropican</strong></p>
+          <div class="pop-modal-actions" style="margin-bottom:14px;">
+            <button class="pop-btn-blue" type="button" data-pop-event="17" data-pop-clickable="1">PREV LOOK</button>
+            <button class="pop-btn-blue" type="button" data-pop-event="18" data-pop-clickable="1">NEXT LOOK</button>
           </div>
           <div class="pop-modal-actions">
-            <button class="pop-btn-green" type="button" data-pop-event="13" data-pop-clickable="1">RESUME</button>
+            <button class="pop-btn-green" type="button" data-pop-event="13" data-pop-clickable="1">DONE</button>
           </div>
         </div>
       </div>
@@ -1005,6 +1336,12 @@
         document.head.appendChild(style);
         var priv = document.getElementById('popPrivacyLink');
         if (priv && cfg.privacyUrl) priv.href = cfg.privacyUrl;
+        var bootImg = document.getElementById('popBootSplashImg');
+        if (bootImg) bootImg.src = base + 'assets/loader-background.jpg';
+        var loadArt = document.getElementById('popLoadingArt');
+        if (loadArt && !loadArt.src) {
+          loadArt.src = base + 'resources/assets/images/transitions/loading_screen_01.png';
+        }
       }
 
       var configReady = fetch('./pop-config.json', { cache: 'no-store' })
@@ -1145,6 +1482,7 @@
        * Real Poptropica Archived Audio (zero synthesized sounds)
        * ===================================================================== */
       var audioUnlocked = false;
+      var soundMuted = false;
       var hoverSfx = null;
       var clickSfx = null;
       var bgMusic = null;
@@ -1153,13 +1491,13 @@
       function unlockAudio() {
         if (audioUnlocked) return;
         audioUnlocked = true;
-        if (currentMusicRel) {
+        if (currentMusicRel && !soundMuted) {
           startMusicTrack(currentMusicRel);
         }
       }
 
       function playHoverSfx() {
-        if (!audioUnlocked) return;
+        if (!audioUnlocked || soundMuted) return;
         try {
           if (!hoverSfx) hoverSfx = new Audio(cfg.assetBase + 'resources/sound/effects/ui_roll_over.mp3');
           hoverSfx.currentTime = 0;
@@ -1168,7 +1506,7 @@
       }
 
       function playClickSfx() {
-        if (!audioUnlocked) return;
+        if (!audioUnlocked || soundMuted) return;
         try {
           if (!clickSfx) clickSfx = new Audio(cfg.assetBase + 'resources/sound/effects/ui_button_click.mp3');
           clickSfx.currentTime = 0;
@@ -1181,7 +1519,8 @@
         var url = cfg.assetBase + 'resources/sound/' + relPath.replace(/^\/+/, '');
         try {
           if (bgMusic && bgMusic.src === new URL(url, window.location.href).href) {
-            if (bgMusic.paused) bgMusic.play().catch(function () {});
+            bgMusic.muted = soundMuted;
+            if (!soundMuted && bgMusic.paused) bgMusic.play().catch(function () {});
             return;
           }
           if (bgMusic) {
@@ -1191,10 +1530,22 @@
           var a = new Audio(url);
           a.loop = true;
           a.volume = 0.55;
+          a.muted = soundMuted;
           bgMusic = a;
-          a.play().catch(function () {});
+          if (!soundMuted) a.play().catch(function () {});
         } catch (_) {}
       }
+
+      window.popcSetMuted = function (muted) {
+        soundMuted = !!muted;
+        if (bgMusic) {
+          bgMusic.muted = soundMuted;
+          if (soundMuted) bgMusic.pause();
+          else if (audioUnlocked) bgMusic.play().catch(function () {});
+        }
+        var btn = document.getElementById('popHudSoundBtn');
+        if (btn) btn.classList.toggle('is-muted', soundMuted);
+      };
 
       window.popcPlayMusic = function (relPath) {
         if (!relPath || relPath === currentMusicRel) return;
@@ -1232,7 +1583,7 @@
         charStage.innerHTML = slots.map(function (s) {
           return '<button type="button" class="pop-char-slot ' + s.cls + '" data-pop-event="' + s.ev + '" data-pop-clickable="1" aria-label="' + s.label + '">' +
             (s.cls === 'is-center' ? buildStarburstSvg() : '') +
-            '<canvas id="popCharCanvas' + s.slot + '" class="pop-char-canvas" width="240" height="320"></canvas>' +
+            '<canvas id="popCharCanvas' + s.slot + '" class="pop-char-canvas" width="260" height="340"></canvas>' +
             '<div class="pop-char-shadow"></div>' +
             '</button>';
         }).join('');
@@ -1623,10 +1974,14 @@
         }
       };
 
+      var authUser = '';
+      var authPassHash = '';
+
       window.popcSubmitLogin = async function (username, password) {
         if (!cLoginResult) return;
         try {
-          var body = 'login=' + encodeURIComponent(username) + '&pass_hash=' + encodeURIComponent(md5Hex(password));
+          var hash = md5Hex(password);
+          var body = 'login=' + encodeURIComponent(username) + '&pass_hash=' + encodeURIComponent(hash);
           var res = await fetch(cfg.apiBase + '/login.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -1635,6 +1990,8 @@
           var text = await res.text();
           var params = new URLSearchParams(text);
           if (res.ok && params.get('answer') === 'ok') {
+            authUser = username;
+            authPassHash = hash;
             var isl = params.get('island') || 'hub';
             var room = params.get('last_room') || 'homeHub';
             if (room.indexOf('.') !== -1) {
@@ -1650,6 +2007,99 @@
           }
         } catch (err) {
           cLoginResult(0, '', '', '', 'Login request failed: ' + err.message);
+        }
+      };
+
+      window.popcSaveEvent = function (eventName) {
+        if (!eventName || !authUser || !authPassHash) return;
+        var body = 'login=' + encodeURIComponent(authUser) +
+          '&pass_hash=' + encodeURIComponent(authPassHash) +
+          '&event_name=' + encodeURIComponent(eventName);
+        fetch(cfg.apiBase + '/save_event.php', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: body
+        }).catch(function () {});
+      };
+
+      window.popcSyncQuests = function (jsonStr) {
+        var list = document.getElementById('popQuestsList');
+        if (!list) return;
+        var data = { island: 'hub', scene: 'homeHub', amelia_done: 0, events: [] };
+        try { data = JSON.parse(jsonStr); } catch (_) {}
+        var html = '';
+        html += '<div class="pop-quest-row"><span>Home Island: Meet Amelia</span>' +
+          '<span class="pop-quest-badge ' + (data.amelia_done ? 'is-done' : '') + '">' +
+          (data.amelia_done ? 'COMPLETE' : 'ACTIVE') + '</span></div>';
+        html += '<div class="pop-quest-row"><span>Current Location: ' +
+          String(data.island || 'hub') + ' / ' + String(data.scene || 'homeHub') +
+          '</span><span class="pop-quest-badge">EXPLORING</span></div>';
+        var evs = Array.isArray(data.events) ? data.events : [];
+        for (var i = 0; i < evs.length; i++) {
+          var ev = String(evs[i]);
+          if (ev === 'talk_amelia' || ev === 'talk_amelia_done') continue;
+          html += '<div class="pop-quest-row"><span>' +
+            ev.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/_/g, ' ') +
+            '</span><span class="pop-quest-badge is-done">DONE</span></div>';
+        }
+        list.innerHTML = html;
+      };
+
+      var balloonEl = document.getElementById('popWordBalloon');
+      var lastBalloonKey = '';
+
+      function escapeHtml(s) {
+        return String(s || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      window.popcUpdateWordBalloon = function (visible, sx, sy, text, isPlayer, choicesJson) {
+        if (!balloonEl) return;
+        if (!visible) {
+          if (balloonEl.style.display !== 'none') {
+            balloonEl.style.display = 'none';
+            lastBalloonKey = '';
+          }
+          return;
+        }
+
+        var rect = canvas.getBoundingClientRect();
+        var clampedX = Math.max(155, Math.min(rect.width - 155, sx));
+        var clampedY = Math.max(120, Math.min(rect.height - 28, sy));
+        balloonEl.style.left = clampedX.toFixed(1) + 'px';
+        balloonEl.style.top = clampedY.toFixed(1) + 'px';
+        balloonEl.style.display = 'block';
+
+        var key = (isPlayer ? 'P:' : 'N:') + text + '|' + choicesJson;
+        if (key === lastBalloonKey) return;
+        lastBalloonKey = key;
+
+        var choices = [];
+        try { choices = JSON.parse(choicesJson || '[]'); } catch (_) {}
+
+        var tailSvg =
+          '<svg class="pop-balloon-tail" viewBox="0 0 24 16" aria-hidden="true">' +
+          '<path d="M2 0 L12 14 L22 0" fill="#FFFFFF" stroke="#1F2A38" stroke-width="3" stroke-linejoin="round" />' +
+          '<line x1="3" y1="0" x2="21" y2="0" stroke="#FFFFFF" stroke-width="4" />' +
+          '</svg>';
+
+        if (choices.length > 0) {
+          var btns = choices.map(function (lbl, idx) {
+            return '<button type="button" class="pop-choice-btn" data-pop-event="' + (41 + idx) +
+              '" data-pop-clickable="1">' + escapeHtml(lbl) + '</button>';
+          }).join('');
+          balloonEl.innerHTML =
+            '<div class="pop-balloon-box"><div class="pop-balloon-choices">' + btns + '</div>' + tailSvg + '</div>';
+        } else {
+          balloonEl.innerHTML =
+            '<div class="pop-balloon-box" role="button" tabindex="0" data-pop-event="40" data-pop-clickable="1">' +
+            '<div>' + escapeHtml(text) + '</div>' +
+            '<span class="pop-balloon-hint">Click to continue</span>' +
+            tailSvg +
+            '</div>';
         }
       };
 
@@ -1753,7 +2203,10 @@
 
         syncCanvasSize();
         cInit(canvas.width, canvas.height);
-        loadAvatarDataBundles();
+        loadAvatarDataBundles().then(function () {
+          var boot = document.getElementById('popBootSplash');
+          if (boot) boot.style.display = 'none';
+        });
         window.requestAnimationFrame(rafLoop);
       }).catch(function (err) {
         console.error('[popc] WASM init failed:', err);

@@ -268,6 +268,99 @@ static void parse_npcs_node(pop_arena_t *arena, const pop_xml_node_t *npcs_node,
     scene->npc_count = i;
 }
 
+static void parse_dialogs_node(pop_arena_t *arena, const pop_xml_node_t *dialogs_node, pop_scene_t *scene) {
+    size_t total = 0;
+    for (const pop_xml_node_t *ch = dialogs_node->first_child; ch; ch = ch->next_sibling) {
+        if (!pop_str_eq(ch->tag, "character")) {
+            continue;
+        }
+        for (const pop_xml_node_t *item = ch->first_child; item; item = item->next_sibling) {
+            if (pop_str_eq(item->tag, "statement") || pop_str_eq(item->tag, "conversation")) {
+                total++;
+            }
+        }
+    }
+    if (total == 0) {
+        return;
+    }
+
+    pop_dialog_entry_t *entries = (pop_dialog_entry_t *)pop_arena_alloc(
+        arena, total * sizeof(pop_dialog_entry_t), sizeof(void *));
+    if (!entries) {
+        return;
+    }
+    memset(entries, 0, total * sizeof(pop_dialog_entry_t));
+
+    size_t idx = 0;
+    for (const pop_xml_node_t *ch = dialogs_node->first_child; ch && idx < total; ch = ch->next_sibling) {
+        if (!pop_str_eq(ch->tag, "character")) {
+            continue;
+        }
+        pop_str_t char_id = { NULL, 0 };
+        pop_xml_get_attr(ch, "id", &char_id);
+
+        for (const pop_xml_node_t *item = ch->first_child; item && idx < total; item = item->next_sibling) {
+            bool is_stmt = pop_str_eq(item->tag, "statement");
+            bool is_conv = pop_str_eq(item->tag, "conversation");
+            if (!is_stmt && !is_conv) {
+                continue;
+            }
+            pop_dialog_entry_t *E = &entries[idx++];
+            E->character_id = char_id;
+            pop_xml_get_attr(item, "id", &E->id);
+            pop_xml_get_attr(item, "event", &E->event);
+            pop_xml_get_attr(item, "triggeredByEvent", &E->triggered_by_event);
+            pop_xml_get_attr(item, "link", &E->link);
+            pop_xml_get_attr(item, "linkEntityId", &E->link_entity_id);
+            pop_xml_get_attr(item, "triggerEvent", &E->trigger_event);
+            pop_xml_get_attr(item, "triggerEventArgs", &E->trigger_event_args);
+
+            if (is_stmt) {
+                E->text = pop_str_trim(item->text);
+                E->is_conversation = false;
+            } else {
+                E->is_conversation = true;
+                size_t ex_n = count_children_named(item, "exchange");
+                if (ex_n > 0) {
+                    pop_dialog_exchange_t *exs = (pop_dialog_exchange_t *)pop_arena_alloc(
+                        arena, ex_n * sizeof(pop_dialog_exchange_t), sizeof(void *));
+                    if (exs) {
+                        memset(exs, 0, ex_n * sizeof(pop_dialog_exchange_t));
+                        size_t ei = 0;
+                        for (const pop_xml_node_t *ex = item->first_child; ex && ei < ex_n; ex = ex->next_sibling) {
+                            if (!pop_str_eq(ex->tag, "exchange")) {
+                                continue;
+                            }
+                            pop_dialog_exchange_t *X = &exs[ei++];
+                            const pop_xml_node_t *q = pop_xml_find_child(ex, "question");
+                            if (q) {
+                                X->question = pop_str_trim(q->text);
+                                pop_xml_get_attr(q, "link", &X->question_link);
+                                pop_xml_get_attr(q, "linkEntityId", &X->question_link_entity);
+                                pop_xml_get_attr(q, "triggerEvent", &X->question_trigger_event);
+                                pop_xml_get_attr(q, "triggerEventArgs", &X->question_trigger_args);
+                            }
+                            const pop_xml_node_t *a = pop_xml_find_child(ex, "answer");
+                            if (a) {
+                                X->answer = pop_str_trim(a->text);
+                                pop_xml_get_attr(a, "link", &X->answer_link);
+                                pop_xml_get_attr(a, "linkEntityId", &X->answer_link_entity);
+                                pop_xml_get_attr(a, "triggerEvent", &X->answer_trigger_event);
+                                pop_xml_get_attr(a, "triggerEventArgs", &X->answer_trigger_args);
+                            }
+                        }
+                        E->exchanges = exs;
+                        E->exchange_count = ei;
+                    }
+                }
+            }
+        }
+    }
+
+    scene->dialogs = entries;
+    scene->dialog_count = idx;
+}
+
 bool pop_scene_load_bundle(pop_arena_t *arena, const char *path, pop_scene_t *out_scene) {
     if (!arena || !path || !out_scene) {
         return false;
@@ -327,6 +420,11 @@ bool pop_scene_load_bundle(pop_arena_t *arena, const char *path, pop_scene_t *ou
             const pop_xml_node_t *nn = pop_xml_find_child(f, "npcs");
             if (nn) {
                 parse_npcs_node(arena, nn, out_scene);
+            }
+        } else if (pop_str_eq(fpath, "/dialog.xml")) {
+            const pop_xml_node_t *dn = pop_xml_find_child(f, "dialogs");
+            if (dn) {
+                parse_dialogs_node(arena, dn, out_scene);
             }
         }
     }

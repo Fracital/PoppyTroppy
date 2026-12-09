@@ -26,6 +26,11 @@ typedef struct {
 } gaf_change_t;
 
 typedef struct {
+    uint32_t object_id;
+    char name[48];
+} gaf_named_part_t;
+
+typedef struct {
     uint32_t timeline_id;
     bool is_root_link;
     float rect_x, rect_y, rect_w, rect_h;
@@ -37,6 +42,10 @@ typedef struct {
     gaf_anim_obj_t *objs;
     size_t obj_count;
     size_t obj_cap;
+
+    gaf_named_part_t *named_parts;
+    size_t named_count;
+    size_t named_cap;
 
     gaf_change_t *f1_changes;
     size_t f1_count;
@@ -153,6 +162,18 @@ static bool push_anim_obj(gaf_timeline_t *tl, const gaf_anim_obj_t *obj) {
     return true;
 }
 
+static bool push_named_part(gaf_timeline_t *tl, const gaf_named_part_t *np) {
+    if (tl->named_count == tl->named_cap) {
+        size_t ncap = tl->named_cap ? tl->named_cap * 2 : 8;
+        gaf_named_part_t *nbuf = realloc(tl->named_parts, ncap * sizeof(*nbuf));
+        if (!nbuf) return false;
+        tl->named_parts = nbuf;
+        tl->named_cap = ncap;
+    }
+    tl->named_parts[tl->named_count++] = *np;
+    return true;
+}
+
 static bool push_change(gaf_timeline_t *tl, const gaf_change_t *chg) {
     if (tl->f1_count == tl->f1_cap) {
         size_t ncap = tl->f1_cap ? tl->f1_cap * 2 : 16;
@@ -248,6 +269,79 @@ static bool parse_tag_anim_objects(gaf_reader_t *tr, gaf_timeline_t *tl) {
         if (!push_anim_obj(tl, &obj)) return false;
     }
     return true;
+}
+
+static bool parse_tag_named_parts(gaf_reader_t *tr, gaf_timeline_t *tl) {
+    /*
+     * TagDefineNamedParts (tag ID 5 in GAF v4/v5, per openfl.gafplayer.js):
+     * uint32 count, followed by count entries of (uint32 object_id, readUTF name).
+     */
+    uint32_t count = 0;
+    if (!rd_u32(tr, &count)) return false;
+    for (uint32_t i = 0; i < count; i++) {
+        gaf_named_part_t np;
+        memset(&np, 0, sizeof(np));
+        uint16_t slen = 0;
+        if (!rd_u32(tr, &np.object_id) || !rd_u16(tr, &slen)) {
+            return false;
+        }
+        if (slen > tr->len - tr->pos) {
+            return false;
+        }
+        size_t copy_len = slen < (sizeof(np.name) - 1) ? slen : (sizeof(np.name) - 1);
+        if (copy_len > 0) {
+            memcpy(np.name, tr->data + tr->pos, copy_len);
+        }
+        np.name[copy_len] = '\0';
+        tr->pos += slen;
+
+        if (!push_named_part(tl, &np)) return false;
+    }
+    return true;
+}
+
+static bool ascii_ieq(const char *a, const char *b) {
+    while (*a && *b) {
+        char ca = (*a >= 'A' && *a <= 'Z') ? (char)(*a + ('a' - 'A')) : *a;
+        char cb = (*b >= 'A' && *b <= 'Z') ? (char)(*b + ('a' - 'A')) : *b;
+        if (ca != cb) return false;
+        a++;
+        b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static bool ascii_ends_with_ci(const char *s, const char *suffix) {
+    size_t slen = strlen(s);
+    size_t suflen = strlen(suffix);
+    if (slen < suflen) return false;
+    return ascii_ieq(s + (slen - suflen), suffix);
+}
+
+static bool should_skip_named_part(const char *name) {
+    if (!name || !name[0]) return false;
+    /* Skip Flash registration crosshairs (pupilGuide, *Guide) and hit/bounds helpers. */
+    if (ascii_ends_with_ci(name, "guide")) return true;
+    if (ascii_ieq(name, "hit") || ascii_ieq(name, "bounds") || ascii_ieq(name, "target")) {
+        return true;
+    }
+    /*
+     * Poptropica's EyeSystem hides lidLineStatic on open eyes (frame 1 is closed
+     * "laugh" arcs) and toggles individual lashes sub-layers (frame 1 stacks all 4).
+     */
+    if (ascii_ieq(name, "lidlinestatic") || ascii_ieq(name, "lashes")) {
+        return true;
+    }
+    return false;
+}
+
+static const char *find_named_part(const gaf_timeline_t *tl, uint32_t object_id) {
+    for (size_t i = 0; i < tl->named_count; i++) {
+        if (tl->named_parts[i].object_id == object_id) {
+            return tl->named_parts[i].name;
+        }
+    }
+    return NULL;
 }
 
 static bool skip_effect(gaf_reader_t *tr) {
@@ -360,6 +454,8 @@ static bool parse_tag_timeline(gaf_reader_t *tr, gaf_parse_ctx_t *ctx) {
             if (!parse_tag_atlas(&sub, tid, ctx, tl)) return false;
         } else if (tid == 3 || tid == 10) {
             if (!parse_tag_anim_objects(&sub, tl)) return false;
+        } else if (tid == 5) {
+            if (!parse_tag_named_parts(&sub, tl)) return false;
         } else if (tid == 12) {
             if (!parse_tag_frames2(&sub, tl)) return false;
         }
@@ -428,6 +524,11 @@ static bool flatten_timeline(gaf_parse_ctx_t *ctx, const gaf_timeline_t *tl,
         }
         if (!obj) continue;
 
+        const char *part_name = find_named_part(tl, obj->object_id);
+        if (part_name && should_skip_named_part(part_name)) {
+            continue;
+        }
+
         /* Concatenate parent * child 2D affine matrices (OpenFL/Canvas2D convention). */
         float ma  = pa * ch->a  + pc * ch->b;
         float mb  = pb * ch->a  + pd * ch->b;
@@ -469,6 +570,7 @@ static bool flatten_timeline(gaf_parse_ctx_t *ctx, const gaf_timeline_t *tl,
 static void ctx_free(gaf_parse_ctx_t *ctx) {
     for (size_t i = 0; i < ctx->timeline_count; i++) {
         free(ctx->timelines[i].objs);
+        free(ctx->timelines[i].named_parts);
         free(ctx->timelines[i].f1_changes);
     }
     free(ctx->timelines);

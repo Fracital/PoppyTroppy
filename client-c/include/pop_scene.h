@@ -50,6 +50,38 @@ typedef struct pop_npc {
     bool facing_left;
 } pop_npc_t;
 
+typedef struct pop_dialog_exchange {
+    pop_str_t question;
+    pop_str_t question_link;
+    pop_str_t question_link_entity;
+    pop_str_t question_trigger_event;
+    pop_str_t question_trigger_args;
+
+    pop_str_t answer;
+    pop_str_t answer_link;
+    pop_str_t answer_link_entity;
+    pop_str_t answer_trigger_event;
+    pop_str_t answer_trigger_args;
+} pop_dialog_exchange_t;
+
+typedef struct pop_dialog_entry {
+    pop_str_t character_id;
+    pop_str_t id;
+    pop_str_t event;
+    pop_str_t triggered_by_event;
+    pop_str_t link;
+    pop_str_t link_entity_id;
+    pop_str_t trigger_event;
+    pop_str_t trigger_event_args;
+    pop_str_t text;
+    bool is_conversation;
+    pop_dialog_exchange_t *exchanges;
+    size_t exchange_count;
+} pop_dialog_entry_t;
+
+typedef pop_dialog_exchange_t PopDialogExchange;
+typedef pop_dialog_entry_t PopDialogEntry;
+
 typedef struct pop_scene {
     pop_str_t source_path;
     pop_str_t scene_type;
@@ -75,6 +107,9 @@ typedef struct pop_scene {
 
     pop_npc_t *npcs;
     size_t npc_count;
+
+    pop_dialog_entry_t *dialogs;
+    size_t dialog_count;
 
     size_t xml_nodes_parsed;
 } pop_scene_t;

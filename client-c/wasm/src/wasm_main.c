@@ -22,6 +22,17 @@
 #define POPC_MAX_GAF_LAYERS     7
 #define POPC_MAX_PART_GAFS      256
 #define POPC_MAX_QUICKPICK      16
+#define POPC_MAX_EVENTS         64
+#define POPC_MAX_CHOICES        6
+
+/* Extra UI event IDs handled in popc_ui_event() without modifying pop_dom.h. */
+#define POPC_UI_HUD_QUESTS          14
+#define POPC_UI_HUD_SOUND           15
+#define POPC_UI_HUD_COSTUMIZER      16
+#define POPC_UI_COSTUME_PREV        17
+#define POPC_UI_COSTUME_NEXT        18
+#define POPC_UI_DIALOG_ADVANCE      40
+#define POPC_UI_DIALOG_CHOICE_BASE  41
 
 /* Layer draw order: 0..5 behind characters, 6 (foreground) in front. */
 enum {
@@ -60,6 +71,22 @@ typedef struct {
 } popc_door_view_t;
 
 typedef struct {
+    bool active;
+    int entry_idx;
+    char speaker_id[48];
+    char text[384];
+    char next_link[64];
+    char next_link_entity[48];
+    char pending_trigger[64];
+    char pending_trigger_args[128];
+    bool has_choices;
+    int choice_count;
+    int choice_exchange_idx[POPC_MAX_CHOICES];
+    char choice_labels[POPC_MAX_CHOICES][192];
+    bool is_amelia_intro;
+} popc_dialog_state_t;
+
+typedef struct {
     PopElem title_screen;
     PopElem login_modal;
     PopElem login_user;
@@ -69,10 +96,12 @@ typedef struct {
     PopElem loading_label;
     PopElem world_hud;
     PopElem save_btn;
+    PopElem menu_tray;
     PopElem map_modal;
     PopElem backpack_modal;
-    PopElem menu_modal;
-    PopElem menu_player_name;
+    PopElem quests_modal;
+    PopElem costumizer_modal;
+    PopElem costume_label;
     PopElem char_name_label;
 } popc_dom_refs_t;
 
@@ -119,7 +148,9 @@ typedef struct {
 
     PopScreenState screen;
     PopScreenState login_return_screen;
-    int active_modal; /* 0 = none, 1 = map, 2 = backpack, 3 = menu */
+    int active_modal; /* 0 = none, 1 = map, 2 = backpack, 4 = quests, 5 = costumizer */
+    bool menu_tray_open;
+    bool sound_muted;
     PopCursorMode cursor_mode;
     popc_dom_refs_t dom;
 
@@ -130,6 +161,13 @@ typedef struct {
     size_t door_count;
     int nearest_door;
     int hovered_door;
+    int hovered_npc;
+    int pending_interact_npc;
+    int pending_interact_door;
+
+    char events[POPC_MAX_EVENTS][64];
+    size_t event_count;
+    popc_dialog_state_t dialog;
 
     bool key_left;
     bool key_right;
@@ -181,6 +219,36 @@ EM_JS(void, js_play_music, (const char *rel_path_ptr), {
 EM_JS(void, js_submit_login, (const char *user_ptr, const char *pass_ptr), {
     if (typeof window !== 'undefined' && typeof window.popcSubmitLogin === 'function') {
         window.popcSubmitLogin(UTF8ToString(user_ptr), UTF8ToString(pass_ptr));
+    }
+});
+
+EM_JS(void, js_save_event, (const char *ev_ptr), {
+    if (typeof window !== 'undefined' && typeof window.popcSaveEvent === 'function') {
+        window.popcSaveEvent(UTF8ToString(ev_ptr));
+    }
+});
+
+EM_JS(void, js_sync_quests, (const char *json_ptr), {
+    if (typeof window !== 'undefined' && typeof window.popcSyncQuests === 'function') {
+        window.popcSyncQuests(UTF8ToString(json_ptr));
+    }
+});
+
+EM_JS(void, js_set_muted, (int muted), {
+    if (typeof window !== 'undefined' && typeof window.popcSetMuted === 'function') {
+        window.popcSetMuted(muted !== 0);
+    }
+});
+
+EM_JS(void, js_update_word_balloon, (int visible, float sx, float sy, const char *text_ptr,
+                                     int is_player, const char *choices_json_ptr), {
+    if (typeof window !== 'undefined' && typeof window.popcUpdateWordBalloon === 'function') {
+        window.popcUpdateWordBalloon(
+            visible !== 0, sx, sy,
+            UTF8ToString(text_ptr),
+            is_player !== 0,
+            UTF8ToString(choices_json_ptr)
+        );
     }
 });
 
@@ -336,30 +404,6 @@ EM_JS(void, js_draw_avatar_part_gaf, (int target_slot, const char *part_key_ptr,
     );
 });
 
-EM_JS(void, js_draw_avatar_name, (float sx, float sy, const char *name_ptr), {
-    if (typeof window === 'undefined') return;
-    var ctx = window.__popcCtx;
-    if (!ctx) return;
-    var name = UTF8ToString(name_ptr);
-    if (!name) return;
-
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.font = '700 11px "BillyBold", "Montserrat", sans-serif';
-    var nw = ctx.measureText(name).width + 14;
-    ctx.fillStyle = 'rgba(15, 74, 156, 0.86)';
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.roundRect(sx - nw * 0.5, sy - 118, nw, 18, 9);
-    ctx.fill();
-    ctx.stroke();
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(name, sx, sy - 105);
-    ctx.restore();
-});
-
 EM_JS(void, js_draw_door_label, (float sx, float sy, const char *label_ptr), {
     if (typeof window === 'undefined') return;
     var ctx = window.__popcCtx;
@@ -473,7 +517,7 @@ static const popc_part_gaf_t *find_part_gaf(const char *key) {
 
 static void draw_avatar_instance(int target_slot, float sx, float sy, float scale,
                                  bool facing_left, PopAnimId anim_id, float anim_time,
-                                 const PopAvatarLook *look, const char *name_label) {
+                                 const PopAvatarLook *look) {
     if (!look) return;
 
     PopAnimPose pose;
@@ -538,10 +582,6 @@ static void draw_avatar_instance(int target_slot, float sx, float sy, float scal
                 (int)cmd->tint_mode, (int)cmd->tint_rgb
             );
         }
-    }
-
-    if (target_slot < 0 && name_label && name_label[0]) {
-        js_draw_avatar_name(sx, sy, name_label);
     }
 }
 
@@ -702,10 +742,12 @@ static void bind_dom_handles(void) {
     g.dom.loading_label    = pop_dom_by_id("popLoadingLabel");
     g.dom.world_hud        = pop_dom_by_id("popWorldHud");
     g.dom.save_btn         = pop_dom_by_id("popHudSaveBtn");
+    g.dom.menu_tray        = pop_dom_by_id("popHudMenuTray");
     g.dom.map_modal        = pop_dom_by_id("popMapModal");
     g.dom.backpack_modal   = pop_dom_by_id("popBackpackModal");
-    g.dom.menu_modal       = pop_dom_by_id("popMenuModal");
-    g.dom.menu_player_name = pop_dom_by_id("popMenuPlayerName");
+    g.dom.quests_modal     = pop_dom_by_id("popQuestsModal");
+    g.dom.costumizer_modal = pop_dom_by_id("popCostumizerModal");
+    g.dom.costume_label    = pop_dom_by_id("popCostumeName");
     g.dom.char_name_label  = pop_dom_by_id("popCharNameLabel");
 }
 
@@ -713,6 +755,52 @@ static void set_cursor_if_changed(PopCursorMode mode) {
     if (g.cursor_mode != mode) {
         g.cursor_mode = mode;
         pop_dom_set_cursor(mode);
+    }
+}
+
+static bool has_event(const char *ev) {
+    if (!ev || !ev[0]) return false;
+    for (size_t i = 0; i < g.event_count; i++) {
+        if (strcmp(g.events[i], ev) == 0) return true;
+    }
+    return false;
+}
+
+static void sync_quests_ui(void) {
+    static char qbuf[2048];
+    int pos = snprintf(
+        qbuf, sizeof(qbuf),
+        "{\"island\":\"%s\",\"scene\":\"%s\",\"amelia_done\":%d,\"events\":[",
+        g.island, g.scene_name, has_event("talk_amelia_done") ? 1 : 0
+    );
+    for (size_t i = 0; i < g.event_count && pos < (int)sizeof(qbuf) - 80; i++) {
+        pos += snprintf(qbuf + pos, sizeof(qbuf) - (size_t)pos, "%s\"%s\"",
+                        i == 0 ? "" : ",", g.events[i]);
+    }
+    snprintf(qbuf + pos, sizeof(qbuf) - (size_t)pos, "]}");
+    js_sync_quests(qbuf);
+}
+
+static void record_event(const char *ev) {
+    if (!ev || !ev[0]) return;
+    if (!has_event(ev) && g.event_count < POPC_MAX_EVENTS) {
+        snprintf(g.events[g.event_count], sizeof(g.events[0]), "%s", ev);
+        g.event_count++;
+    }
+    if (g.logged_in) {
+        js_save_event(ev);
+    }
+    sync_quests_ui();
+}
+
+static void dialog_close(void) {
+    bool was_amelia = g.dialog.is_amelia_intro;
+    memset(&g.dialog, 0, sizeof(g.dialog));
+    g.dialog.entry_idx = -1;
+    js_update_word_balloon(0, 0.0f, 0.0f, "", 0, "[]");
+    if (was_amelia) {
+        record_event("talk_amelia");
+        record_event("talk_amelia_done");
     }
 }
 
@@ -727,10 +815,12 @@ static void sync_ui_dom(void) {
     pop_dom_set_display(g.dom.loading_overlay, g.screen == POP_SCREEN_LOADING ? "flex" : "none");
     pop_dom_set_display(g.dom.world_hud,       show_world_hud ? "block" : "none");
     pop_dom_set_display(g.dom.save_btn,        (show_world_hud && !g.logged_in) ? "inline-flex" : "none");
+    pop_dom_set_class(g.dom.menu_tray, "is-open", (g.screen == POP_SCREEN_WORLD && g.menu_tray_open) ? 1 : 0);
 
-    pop_dom_set_display(g.dom.map_modal,      (g.screen == POP_SCREEN_WORLD && g.active_modal == 1) ? "flex" : "none");
-    pop_dom_set_display(g.dom.backpack_modal, (g.screen == POP_SCREEN_WORLD && g.active_modal == 2) ? "flex" : "none");
-    pop_dom_set_display(g.dom.menu_modal,     (g.screen == POP_SCREEN_WORLD && g.active_modal == 3) ? "flex" : "none");
+    pop_dom_set_display(g.dom.map_modal,        (g.screen == POP_SCREEN_WORLD && g.active_modal == 1) ? "flex" : "none");
+    pop_dom_set_display(g.dom.backpack_modal,   (g.screen == POP_SCREEN_WORLD && g.active_modal == 2) ? "flex" : "none");
+    pop_dom_set_display(g.dom.quests_modal,     (g.screen == POP_SCREEN_WORLD && g.active_modal == 4) ? "flex" : "none");
+    pop_dom_set_display(g.dom.costumizer_modal, (g.screen == POP_SCREEN_WORLD && g.active_modal == 5) ? "flex" : "none");
 
     if (g.screen == POP_SCREEN_LOADING) {
         set_cursor_if_changed(POP_CURSOR_LOADING);
@@ -738,14 +828,18 @@ static void sync_ui_dom(void) {
         set_cursor_if_changed(POP_CURSOR_DEFAULT);
     }
 
-    pop_dom_set_text(g.dom.menu_player_name, g.player_name);
     if (g.quickpick_count > 0) {
-        int idx = g.selected_char % (int)g.quickpick_count;
+        int idx = ((g.selected_char % (int)g.quickpick_count) + (int)g.quickpick_count) % (int)g.quickpick_count;
         pop_dom_set_text(g.dom.char_name_label, g.quickpick_looks[idx].id);
+        pop_dom_set_text(g.dom.costume_label, g.player_look.id);
     }
 }
 
 static void begin_scene_travel(const char *island, const char *scene_name) {
+    dialog_close();
+    g.pending_interact_npc = -1;
+    g.pending_interact_door = -1;
+    g.menu_tray_open = false;
     snprintf(g.island, sizeof(g.island), "%s", (island && island[0]) ? island : "hub");
     snprintf(g.scene_name, sizeof(g.scene_name), "%s",
              (scene_name && scene_name[0]) ? scene_name : "homeHub");
@@ -758,6 +852,311 @@ static void begin_scene_travel(const char *island, const char *scene_name) {
     sync_ui_dom();
 
     js_request_scene(g.island, g.scene_name);
+}
+
+/* =========================================================================
+ * Real Poptropica Dialog Engine (dialog.xml statements, links, exchanges)
+ * ========================================================================= */
+
+static bool fire_dialog_trigger(const char *trig, const char *args) {
+    if ((!trig || !trig[0]) && (!args || !args[0])) return false;
+
+    if (args && strncmp(args, "load_island_", 12) == 0) {
+        const char *rest = args + 12;
+        const char *us = strchr(rest, '_');
+        if (us && us > rest && us[1] != '\0') {
+            char isl[48], scn[48];
+            size_t il = (size_t)(us - rest);
+            if (il >= sizeof(isl)) il = sizeof(isl) - 1;
+            memcpy(isl, rest, il);
+            isl[il] = '\0';
+            snprintf(scn, sizeof(scn), "%s", us + 1);
+            begin_scene_travel(isl, scn);
+            return true;
+        }
+    }
+
+    if (trig && strcmp(trig, "loadScene") == 0 && args && args[0]) {
+        char isl[48], scn[48];
+        if (parse_door_target(args, isl, sizeof(isl), scn, sizeof(scn))) {
+            begin_scene_travel(isl, scn);
+            return true;
+        }
+    }
+
+    if (args && args[0] && strncmp(args, "setAnim-", 8) != 0 &&
+        strncmp(args, "setLabel-", 9) != 0 && strncmp(args, "load_url_", 9) != 0) {
+        char ev[64];
+        size_t n = 0;
+        while (args[n] && args[n] != ',' && args[n] != '|' && n < sizeof(ev) - 1) {
+            ev[n] = args[n];
+            n++;
+        }
+        ev[n] = '\0';
+        if (ev[0]) {
+            record_event(ev);
+        }
+    } else if (trig && trig[0] && strcmp(trig, "triggerEvent") != 0 &&
+               strcmp(trig, "completeEvent") != 0) {
+        record_event(trig);
+    }
+    return false;
+}
+
+static int dialog_find_by_id(const char *char_id, const char *dlg_id) {
+    if (!dlg_id || !dlg_id[0]) return -1;
+    for (size_t i = 0; i < g.scene.dialog_count; i++) {
+        const pop_dialog_entry_t *E = &g.scene.dialogs[i];
+        if (pop_str_eq(E->id, dlg_id)) {
+            if (!char_id || !char_id[0] || pop_str_eq(E->character_id, char_id)) {
+                return (int)i;
+            }
+        }
+    }
+    /* Fallback ignoring character_id if target entity differs. */
+    for (size_t i = 0; i < g.scene.dialog_count; i++) {
+        if (pop_str_eq(g.scene.dialogs[i].id, dlg_id)) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static int dialog_find_by_trigger(const char *char_id, const char *trig_ev) {
+    if (!trig_ev || !trig_ev[0]) return -1;
+    for (size_t i = 0; i < g.scene.dialog_count; i++) {
+        const pop_dialog_entry_t *E = &g.scene.dialogs[i];
+        if (pop_str_eq(E->triggered_by_event, trig_ev)) {
+            if (!char_id || !char_id[0] || pop_str_eq(E->character_id, char_id)) {
+                return (int)i;
+            }
+        }
+    }
+    return -1;
+}
+
+static void dialog_show_entry(int idx, bool is_amelia_intro) {
+    if (idx < 0 || (size_t)idx >= g.scene.dialog_count) {
+        dialog_close();
+        return;
+    }
+    const pop_dialog_entry_t *E = &g.scene.dialogs[idx];
+    memset(&g.dialog, 0, sizeof(g.dialog));
+    g.dialog.active = true;
+    g.dialog.entry_idx = idx;
+    g.dialog.is_amelia_intro = is_amelia_intro;
+    copy_pop_str(E->character_id, g.dialog.speaker_id, sizeof(g.dialog.speaker_id));
+    copy_pop_str(E->link, g.dialog.next_link, sizeof(g.dialog.next_link));
+    copy_pop_str(E->link_entity_id, g.dialog.next_link_entity, sizeof(g.dialog.next_link_entity));
+    copy_pop_str(E->trigger_event, g.dialog.pending_trigger, sizeof(g.dialog.pending_trigger));
+    copy_pop_str(E->trigger_event_args, g.dialog.pending_trigger_args, sizeof(g.dialog.pending_trigger_args));
+
+    g.click_move_active = false;
+    g.pointer_down = false;
+
+    if (E->is_conversation && E->exchange_count > 0) {
+        g.dialog.has_choices = true;
+        g.dialog.choice_count = 0;
+        for (size_t k = 0; k < E->exchange_count && g.dialog.choice_count < POPC_MAX_CHOICES; k++) {
+            if (E->exchanges[k].question.len == 0) continue;
+            int ci = g.dialog.choice_count++;
+            g.dialog.choice_exchange_idx[ci] = (int)k;
+            copy_pop_str(E->exchanges[k].question, g.dialog.choice_labels[ci], sizeof(g.dialog.choice_labels[ci]));
+        }
+        if (g.dialog.choice_count == 0) {
+            dialog_close();
+        }
+    } else {
+        g.dialog.has_choices = false;
+        copy_pop_str(E->text, g.dialog.text, sizeof(g.dialog.text));
+        if (g.dialog.text[0] == '\0') {
+            dialog_close();
+        }
+    }
+}
+
+static void dialog_start_for_npc(const char *npc_id) {
+    if (!npc_id || !npc_id[0] || g.scene.dialog_count == 0) return;
+
+    int best_event = -1;
+    int best_default = -1;
+    int first_any = -1;
+
+    for (size_t i = 0; i < g.scene.dialog_count; i++) {
+        const pop_dialog_entry_t *E = &g.scene.dialogs[i];
+        if (!pop_str_eq(E->character_id, npc_id)) continue;
+        if (first_any < 0 && E->triggered_by_event.len == 0) first_any = (int)i;
+        if (E->event.len > 0) {
+            char ev[64];
+            copy_pop_str(E->event, ev, sizeof(ev));
+            if (has_event(ev)) {
+                best_event = (int)i;
+            }
+        } else if (E->id.len == 0 && E->triggered_by_event.len == 0 && best_default < 0) {
+            best_default = (int)i;
+        }
+    }
+
+    int chosen = (best_event >= 0) ? best_event : ((best_default >= 0) ? best_default : first_any);
+    if (chosen < 0 && strncmp(npc_id, "amelia", 6) == 0) {
+        chosen = dialog_find_by_trigger("amelia", "talk_amelia");
+    }
+    if (chosen >= 0) {
+        dialog_show_entry(chosen, false);
+    }
+}
+
+static void dialog_choose(int choice_idx) {
+    if (!g.dialog.active || !g.dialog.has_choices) return;
+    if (choice_idx < 0 || choice_idx >= g.dialog.choice_count) return;
+    if (g.dialog.entry_idx < 0 || (size_t)g.dialog.entry_idx >= g.scene.dialog_count) {
+        dialog_close();
+        return;
+    }
+
+    const pop_dialog_entry_t *E = &g.scene.dialogs[g.dialog.entry_idx];
+    int ex_i = g.dialog.choice_exchange_idx[choice_idx];
+    if (ex_i < 0 || (size_t)ex_i >= E->exchange_count) {
+        dialog_close();
+        return;
+    }
+    const pop_dialog_exchange_t *X = &E->exchanges[ex_i];
+
+    char q_trig[64], q_args[128];
+    copy_pop_str(X->question_trigger_event, q_trig, sizeof(q_trig));
+    copy_pop_str(X->question_trigger_args, q_args, sizeof(q_args));
+    if (fire_dialog_trigger(q_trig, q_args)) {
+        return;
+    }
+
+    if (X->answer.len > 0) {
+        bool was_amelia = g.dialog.is_amelia_intro;
+        char speaker[48];
+        snprintf(speaker, sizeof(speaker), "%s", g.dialog.speaker_id);
+        memset(&g.dialog, 0, sizeof(g.dialog));
+        g.dialog.active = true;
+        g.dialog.entry_idx = -1;
+        g.dialog.is_amelia_intro = was_amelia;
+        snprintf(g.dialog.speaker_id, sizeof(g.dialog.speaker_id), "%s", speaker);
+        copy_pop_str(X->answer, g.dialog.text, sizeof(g.dialog.text));
+        copy_pop_str(X->answer_link, g.dialog.next_link, sizeof(g.dialog.next_link));
+        copy_pop_str(X->answer_link_entity, g.dialog.next_link_entity, sizeof(g.dialog.next_link_entity));
+        copy_pop_str(X->answer_trigger_event, g.dialog.pending_trigger, sizeof(g.dialog.pending_trigger));
+        copy_pop_str(X->answer_trigger_args, g.dialog.pending_trigger_args, sizeof(g.dialog.pending_trigger_args));
+        return;
+    }
+
+    if (X->question_link.len > 0) {
+        char link_id[64], link_ent[48];
+        copy_pop_str(X->question_link, link_id, sizeof(link_id));
+        copy_pop_str(X->question_link_entity, link_ent, sizeof(link_ent));
+        const char *target_char = link_ent[0] ? link_ent : g.dialog.speaker_id;
+        int next_idx = dialog_find_by_id(target_char, link_id);
+        if (next_idx >= 0) {
+            dialog_show_entry(next_idx, g.dialog.is_amelia_intro);
+            return;
+        }
+    }
+
+    dialog_close();
+}
+
+static void dialog_advance(void) {
+    if (!g.dialog.active) return;
+    if (g.dialog.has_choices) {
+        if (g.dialog.choice_count == 1) {
+            dialog_choose(0);
+        }
+        return;
+    }
+
+    char trig[64], args[128], link_id[64], link_ent[48], speaker[48];
+    bool was_amelia = g.dialog.is_amelia_intro;
+    snprintf(trig, sizeof(trig), "%s", g.dialog.pending_trigger);
+    snprintf(args, sizeof(args), "%s", g.dialog.pending_trigger_args);
+    snprintf(link_id, sizeof(link_id), "%s", g.dialog.next_link);
+    snprintf(link_ent, sizeof(link_ent), "%s", g.dialog.next_link_entity);
+    snprintf(speaker, sizeof(speaker), "%s", g.dialog.speaker_id);
+
+    if (fire_dialog_trigger(trig, args)) {
+        return;
+    }
+
+    if (link_id[0]) {
+        const char *target_char = link_ent[0] ? link_ent : speaker;
+        int next_idx = dialog_find_by_id(target_char, link_id);
+        if (next_idx >= 0) {
+            dialog_show_entry(next_idx, was_amelia);
+            return;
+        }
+    }
+
+    dialog_close();
+}
+
+static void find_speaker_world_pos(const char *speaker_id, float *out_x, float *out_y) {
+    if (!speaker_id || strcmp(speaker_id, "player") == 0) {
+        *out_x = g.render.player_x;
+        *out_y = g.render.player_y;
+        return;
+    }
+    for (size_t i = 0; i < g.render.npc_count && i < g.scene.npc_count; i++) {
+        if (fabsf(g.render.npc_x[i]) < 1.0f && fabsf(g.render.npc_y[i]) < 1.0f) continue;
+        if (pop_str_eq(g.scene.npcs[i].id, speaker_id)) {
+            *out_x = g.render.npc_x[i];
+            *out_y = g.render.npc_y[i];
+            return;
+        }
+    }
+    size_t slen = strlen(speaker_id);
+    for (size_t i = 0; i < g.render.npc_count && i < g.scene.npc_count; i++) {
+        if (fabsf(g.render.npc_x[i]) < 1.0f && fabsf(g.render.npc_y[i]) < 1.0f) continue;
+        if (g.scene.npcs[i].id.len >= slen &&
+            memcmp(g.scene.npcs[i].id.data, speaker_id, slen) == 0) {
+            *out_x = g.render.npc_x[i];
+            *out_y = g.render.npc_y[i];
+            return;
+        }
+    }
+    *out_x = g.render.player_x + 80.0f;
+    *out_y = g.render.player_y;
+}
+
+static void push_word_balloon_to_dom(float cam_x, float cam_y) {
+    if (!g.dialog.active || g.screen != POP_SCREEN_WORLD || g.active_modal != 0) {
+        js_update_word_balloon(0, 0.0f, 0.0f, "", 0, "[]");
+        return;
+    }
+
+    float wx = g.render.player_x;
+    float wy = g.render.player_y;
+    bool is_player = g.dialog.has_choices || (strcmp(g.dialog.speaker_id, "player") == 0);
+    find_speaker_world_pos(is_player ? "player" : g.dialog.speaker_id, &wx, &wy);
+
+    float sx = wx - cam_x;
+    float sy = wy - cam_y - 108.0f;
+
+    static char cjson[1536];
+    if (g.dialog.has_choices && g.dialog.choice_count > 0) {
+        int pos = 0;
+        cjson[pos++] = '[';
+        for (int i = 0; i < g.dialog.choice_count && pos < (int)sizeof(cjson) - 16; i++) {
+            if (i > 0) cjson[pos++] = ',';
+            cjson[pos++] = '"';
+            const char *s = g.dialog.choice_labels[i];
+            for (size_t j = 0; s[j] && pos < (int)sizeof(cjson) - 8; j++) {
+                if (s[j] == '"' || s[j] == '\\') cjson[pos++] = '\\';
+                cjson[pos++] = (s[j] == '\n' || s[j] == '\r') ? ' ' : s[j];
+            }
+            cjson[pos++] = '"';
+        }
+        cjson[pos++] = ']';
+        cjson[pos] = '\0';
+    } else {
+        snprintf(cjson, sizeof(cjson), "[]");
+    }
+
+    js_update_word_balloon(1, sx, sy, g.dialog.text, is_player ? 1 : 0, cjson);
 }
 
 static void build_scene_doors(void) {
@@ -842,11 +1241,11 @@ static void render_carousel_avatars(void) {
     for (int s = 0; s < 3; s++) {
         js_clear_carousel_slot(s);
         float phase_off = (float)s * 0.45f;
-        /* Carousel canvas is 240x320: feet at y=265, scale=0.90 leaves room for tall hats/hair/capes. */
+        /* Carousel canvas is 260x340: feet at y=285, scale=0.78 leaves ample room for tall hats/hair/feet. */
         draw_avatar_instance(
-            s, 120.0f, 265.0f, 0.90f,
+            s, 130.0f, 285.0f, 0.78f,
             (s == 2), POP_ANIM_STAND, g.sim_elapsed + phase_off,
-            &g.quickpick_looks[indices[s]], NULL
+            &g.quickpick_looks[indices[s]]
         );
     }
 }
@@ -893,6 +1292,14 @@ int popc_init(int view_w, int view_h) {
     g.door_count = 0;
     g.nearest_door = -1;
     g.hovered_door = -1;
+    g.hovered_npc = -1;
+    g.pending_interact_npc = -1;
+    g.pending_interact_door = -1;
+    g.event_count = 0;
+    memset(&g.dialog, 0, sizeof(g.dialog));
+    g.dialog.entry_idx = -1;
+    g.menu_tray_open = false;
+    g.sound_muted = false;
     g.selected_char = 0;
     g.logged_in = false;
     snprintf(g.island, sizeof(g.island), "hub");
@@ -1188,11 +1595,26 @@ void popc_scene_ready(void) {
     if (!g.scene_loaded) return;
     g.screen = POP_SCREEN_WORLD;
     g.active_modal = 0;
+    g.menu_tray_open = false;
+    g.pending_interact_npc = -1;
+    g.pending_interact_door = -1;
     snap_camera_to_player();
     sync_ui_dom();
+    sync_quests_ui();
     set_cursor_if_changed(POP_CURSOR_DEFAULT);
     if (g.scene_music[0]) {
         js_play_music(g.scene_music);
+    }
+
+    /* Auto-trigger Amelia's welcome dialog on hub/homeHub, matching real /pop/. */
+    if (strcmp(g.island, "hub") == 0 && strcmp(g.scene_name, "homeHub") == 0 &&
+        !has_event("talk_amelia_done")) {
+        int idx = dialog_find_by_trigger("amelia", "talk_amelia");
+        if (idx >= 0) {
+            dialog_show_entry(idx, true);
+            pop_engine_sample_render(&g.eng, &g.render);
+            push_word_balloon_to_dom(g.render.camera_x, g.render.camera_y);
+        }
     }
 }
 
@@ -1219,7 +1641,7 @@ void popc_login_result(int ok, const char *username, const char *island,
 EMSCRIPTEN_KEEPALIVE
 void popc_ui_event(int event_id) {
     int total = g.quickpick_count > 0 ? (int)g.quickpick_count : 1;
-    switch ((PopUiEvent)event_id) {
+    switch (event_id) {
         case POP_UI_PLAY_NOW:
             if (g.quickpick_count > 0) {
                 g.player_look = g.quickpick_looks[g.selected_char % total];
@@ -1277,23 +1699,66 @@ void popc_ui_event(int event_id) {
             break;
 
         case POP_UI_HUD_MAP:
+            g.menu_tray_open = false;
             g.active_modal = (g.active_modal == 1) ? 0 : 1;
             sync_ui_dom();
             break;
 
         case POP_UI_HUD_BACKPACK:
+            g.menu_tray_open = false;
             g.active_modal = (g.active_modal == 2) ? 0 : 2;
             sync_ui_dom();
             break;
 
         case POP_UI_HUD_MENU:
-            g.active_modal = (g.active_modal == 3) ? 0 : 3;
+            g.menu_tray_open = !g.menu_tray_open;
             sync_ui_dom();
             break;
 
         case POP_UI_CLOSE_MODAL:
             g.active_modal = 0;
             sync_ui_dom();
+            break;
+
+        case POPC_UI_HUD_QUESTS:
+            g.menu_tray_open = false;
+            g.active_modal = (g.active_modal == 4) ? 0 : 4;
+            sync_quests_ui();
+            sync_ui_dom();
+            break;
+
+        case POPC_UI_HUD_SOUND:
+            g.sound_muted = !g.sound_muted;
+            js_set_muted(g.sound_muted ? 1 : 0);
+            break;
+
+        case POPC_UI_HUD_COSTUMIZER:
+            g.menu_tray_open = false;
+            g.active_modal = (g.active_modal == 5) ? 0 : 5;
+            sync_ui_dom();
+            break;
+
+        case POPC_UI_COSTUME_PREV:
+            if (g.quickpick_count > 0) {
+                g.selected_char = (g.selected_char + total - 1) % total;
+                g.player_look = g.quickpick_looks[g.selected_char];
+                sync_ui_dom();
+            }
+            break;
+
+        case POPC_UI_COSTUME_NEXT:
+            if (g.quickpick_count > 0) {
+                g.selected_char = (g.selected_char + 1) % total;
+                g.player_look = g.quickpick_looks[g.selected_char];
+                sync_ui_dom();
+            }
+            break;
+
+        case POPC_UI_DIALOG_ADVANCE:
+            dialog_advance();
+            if (g.scene_loaded) {
+                push_word_balloon_to_dom(g.render.camera_x, g.render.camera_y);
+            }
             break;
 
         case POP_UI_TRAVEL_HUB:       begin_scene_travel("hub", "homeHub"); break;
@@ -1306,13 +1771,22 @@ void popc_ui_event(int event_id) {
         case POP_UI_TRAVEL_JADE:      begin_scene_travel("jadeScarab", "mainStreet"); break;
 
         case POP_UI_BACK_TO_TITLE:
+            dialog_close();
             g.active_modal = 0;
+            g.menu_tray_open = false;
             g.screen = POP_SCREEN_TITLE;
             sync_ui_dom();
             js_play_music("music/poptropica_menu_theme.mp3");
             break;
 
         default:
+            if (event_id >= POPC_UI_DIALOG_CHOICE_BASE &&
+                event_id < POPC_UI_DIALOG_CHOICE_BASE + POPC_MAX_CHOICES) {
+                dialog_choose(event_id - POPC_UI_DIALOG_CHOICE_BASE);
+                if (g.scene_loaded) {
+                    push_word_balloon_to_dom(g.render.camera_x, g.render.camera_y);
+                }
+            }
             break;
     }
 }
@@ -1327,17 +1801,37 @@ void popc_key(int key_code, int down) {
         return;
     }
 
+    if (g.dialog.active) {
+        if (down) {
+            if (key_code == 32 || key_code == 13) {
+                dialog_advance();
+                push_word_balloon_to_dom(g.render.camera_x, g.render.camera_y);
+            } else if (key_code == 27) {
+                dialog_close();
+            }
+        }
+        return;
+    }
+
     bool is_down = (down != 0);
     switch (key_code) {
         case 37:
         case 65:
             g.key_left = is_down;
-            if (is_down) g.click_move_active = false;
+            if (is_down) {
+                g.click_move_active = false;
+                g.pending_interact_npc = -1;
+                g.pending_interact_door = -1;
+            }
             break;
         case 39:
         case 68:
             g.key_right = is_down;
-            if (is_down) g.click_move_active = false;
+            if (is_down) {
+                g.click_move_active = false;
+                g.pending_interact_npc = -1;
+                g.pending_interact_door = -1;
+            }
             break;
         case 38:
         case 87:
@@ -1385,7 +1879,21 @@ void popc_pointer(float canvas_x, float canvas_y, int event_type) {
         }
     }
 
-    if (g.hovered_door >= 0) {
+    g.hovered_npc = -1;
+    if (g.hovered_door < 0) {
+        for (size_t i = 0; i < g.render.npc_count && i < g.scene.npc_count; i++) {
+            if (fabsf(g.render.npc_x[i]) < 1.0f && fabsf(g.render.npc_y[i]) < 1.0f) continue;
+            float nx = g.render.npc_x[i];
+            float ny = g.render.npc_y[i];
+            if (world_x >= nx - 38.0f && world_x <= nx + 38.0f &&
+                world_y >= ny - 116.0f && world_y <= ny + 14.0f) {
+                g.hovered_npc = (int)i;
+                break;
+            }
+        }
+    }
+
+    if (g.hovered_door >= 0 || g.hovered_npc >= 0) {
         set_cursor_if_changed(POP_CURSOR_HAND);
     } else if (g.click_move_active) {
         set_cursor_if_changed(POP_CURSOR_TARGET);
@@ -1394,11 +1902,57 @@ void popc_pointer(float canvas_x, float canvas_y, int event_type) {
     }
 
     if (event_type == 1) {
-        if (g.hovered_door >= 0 && g.doors[g.hovered_door].has_target) {
-            begin_scene_travel(g.doors[g.hovered_door].target_island,
-                               g.doors[g.hovered_door].target_scene);
+        if (g.dialog.active) {
+            /* Clicking the world canvas advances non-choice balloons or dismisses dialog. */
+            if (!g.dialog.has_choices) {
+                dialog_advance();
+                push_word_balloon_to_dom(g.render.camera_x, g.render.camera_y);
+            }
             return;
         }
+
+        if (g.hovered_npc >= 0) {
+            size_t ni = (size_t)g.hovered_npc;
+            float nx = g.render.npc_x[ni];
+            float ny = g.render.npc_y[ni];
+            float dx = fabsf(g.eng.player.x - nx);
+            float dy = fabsf(g.eng.player.y - ny);
+            if (dx <= 105.0f && dy <= 120.0f) {
+                g.eng.player.facing_left = (nx < g.eng.player.x);
+                char nid[48];
+                copy_pop_str(g.scene.npcs[ni].id, nid, sizeof(nid));
+                dialog_start_for_npc(nid);
+                push_word_balloon_to_dom(g.render.camera_x, g.render.camera_y);
+            } else {
+                g.pending_interact_npc = g.hovered_npc;
+                g.pending_interact_door = -1;
+                g.click_move_active = true;
+                g.click_target_x = nx + (g.eng.player.x < nx ? -62.0f : 62.0f);
+                g.click_target_y = ny;
+                set_cursor_if_changed(POP_CURSOR_TARGET);
+            }
+            return;
+        }
+
+        if (g.hovered_door >= 0 && g.doors[g.hovered_door].has_target) {
+            const popc_door_view_t *D = &g.doors[g.hovered_door];
+            float dx = fabsf(g.eng.player.x - D->x);
+            float dy = fabsf(g.eng.player.y - D->y);
+            if (dx <= 90.0f && dy <= 120.0f) {
+                begin_scene_travel(D->target_island, D->target_scene);
+            } else {
+                g.pending_interact_door = g.hovered_door;
+                g.pending_interact_npc = -1;
+                g.click_move_active = true;
+                g.click_target_x = D->x;
+                g.click_target_y = D->y;
+                set_cursor_if_changed(POP_CURSOR_TARGET);
+            }
+            return;
+        }
+
+        g.pending_interact_npc = -1;
+        g.pending_interact_door = -1;
         g.pointer_down = true;
         g.click_move_active = true;
         g.click_target_x = world_x;
@@ -1441,10 +1995,10 @@ void popc_frame(double raw_dt) {
 
     pop_input_t input;
     input.move_x = 0.0f;
-    input.jump = g.jump_queued || g.key_jump || g.key_up;
+    input.jump = g.dialog.active ? false : (g.jump_queued || g.key_jump || g.key_up);
     g.jump_queued = false;
 
-    if (g.active_modal == 0) {
+    if (g.active_modal == 0 && !g.dialog.active) {
         if (g.key_left) input.move_x -= 1.0f;
         if (g.key_right) input.move_x += 1.0f;
 
@@ -1473,7 +2027,9 @@ void popc_frame(double raw_dt) {
             float adx = fabsf(dx);
             if (adx < 24.0f) {
                 g.click_move_active = false;
-                if (g.hovered_door < 0) set_cursor_if_changed(POP_CURSOR_DEFAULT);
+                if (g.hovered_door < 0 && g.hovered_npc < 0) {
+                    set_cursor_if_changed(POP_CURSOR_DEFAULT);
+                }
             } else {
                 input.move_x = (adx > 140.0f) ? ((dx > 0.0f) ? 1.0f : -1.0f)
                                               : ((dx > 0.0f) ? 0.55f : -0.55f);
@@ -1532,6 +2088,33 @@ void popc_frame(double raw_dt) {
 
     pop_engine_sample_render(&g.eng, &g.render);
 
+    /* Complete walk-to-NPC or walk-to-door interaction once in range. */
+    if (!g.dialog.active && g.pending_interact_npc >= 0 &&
+        (size_t)g.pending_interact_npc < g.render.npc_count &&
+        (size_t)g.pending_interact_npc < g.scene.npc_count) {
+        size_t ni = (size_t)g.pending_interact_npc;
+        float dx = fabsf(g.eng.player.x - g.render.npc_x[ni]);
+        float dy = fabsf(g.eng.player.y - g.render.npc_y[ni]);
+        if (dx <= 100.0f && dy <= 125.0f) {
+            g.pending_interact_npc = -1;
+            g.click_move_active = false;
+            g.eng.player.facing_left = (g.render.npc_x[ni] < g.eng.player.x);
+            char nid[48];
+            copy_pop_str(g.scene.npcs[ni].id, nid, sizeof(nid));
+            dialog_start_for_npc(nid);
+        }
+    } else if (g.pending_interact_door >= 0 && (size_t)g.pending_interact_door < g.door_count) {
+        const popc_door_view_t *D = &g.doors[g.pending_interact_door];
+        float dx = fabsf(g.eng.player.x - D->x);
+        float dy = fabsf(g.eng.player.y - D->y);
+        if (dx <= 85.0f && dy <= 125.0f && D->has_target) {
+            g.pending_interact_door = -1;
+            g.click_move_active = false;
+            begin_scene_travel(D->target_island, D->target_scene);
+            return;
+        }
+    }
+
     float cam_x = g.render.camera_x;
     float cam_y = g.render.camera_y;
 
@@ -1584,7 +2167,7 @@ void popc_frame(double raw_dt) {
             g.eng.npcs[i].body.facing_left,
             patrolling ? POP_ANIM_WALK : POP_ANIM_STAND,
             g.sim_elapsed + (float)i * 0.37f,
-            nlook, NULL
+            nlook
         );
     }
 
@@ -1601,7 +2184,7 @@ void popc_frame(double raw_dt) {
     draw_avatar_instance(
         -1, g.render.player_x - cam_x, g.render.player_y - cam_y, g.rig.scale,
         g.eng.player.facing_left, pl_anim, pl_time,
-        &g.player_look, g.player_name
+        &g.player_look
     );
 
     /* Real Poptropica foreground GAF layer on top of characters. */
@@ -1609,10 +2192,12 @@ void popc_frame(double raw_dt) {
 
     /* Contextual door sign only when hovering or standing at a door. */
     int active_door = g.hovered_door >= 0 ? g.hovered_door : g.nearest_door;
-    if (active_door >= 0 && (size_t)active_door < g.door_count) {
+    if (!g.dialog.active && active_door >= 0 && (size_t)active_door < g.door_count) {
         const popc_door_view_t *D = &g.doors[active_door];
         js_draw_door_label(D->x - cam_x, D->y - cam_y, D->label);
     }
+
+    push_word_balloon_to_dom(cam_x, cam_y);
 }
 
 EMSCRIPTEN_KEEPALIVE
