@@ -50,8 +50,6 @@ const MAX_DT_SEC = MAX_DT_MS / 1000;
 let uncappedActive = true;
 let hookedBackend: LimeHTML5Backend | null = null;
 let requestedFrameRate = 31;
-let overlayEl: HTMLDivElement | null = null;
-let overlayVisible = false;
 
 let sampleFrames = 0;
 let sampleStart = 0;
@@ -86,44 +84,6 @@ function isAshTickProvider(obj: unknown): obj is AshFrameTickProvider {
   );
 }
 
-function ensureOverlay(): void {
-  if (overlayEl) {
-    overlayEl.style.display = overlayVisible ? 'block' : 'none';
-    return;
-  }
-  if (!overlayVisible) return;
-
-  const mount = () => {
-    if (overlayEl || !document.body) return;
-    const el = document.createElement('div');
-    el.id = 'pop-fps-overlay';
-    el.style.cssText = [
-      'position:fixed',
-      'top:8px',
-      'right:8px',
-      'z-index:99999',
-      'padding:4px 8px',
-      'background:rgba(0,0,0,0.72)',
-      'color:#7CFC00',
-      'font:600 12px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace',
-      'border-radius:4px',
-      'pointer-events:none',
-      'user-select:none',
-      'white-space:pre',
-    ].join(';');
-    el.textContent = 'FPS: --';
-    document.body.appendChild(el);
-    overlayEl = el;
-    overlayEl.style.display = overlayVisible ? 'block' : 'none';
-  };
-
-  if (document.body) {
-    mount();
-  } else {
-    document.addEventListener('DOMContentLoaded', mount, { once: true });
-  }
-}
-
 function recordFrame(ts: number, dtMs: number): void {
   if (sampleStart === 0) {
     sampleStart = ts;
@@ -135,16 +95,11 @@ function recordFrame(ts: number, dtMs: number): void {
     currentFps = Math.round((sampleFrames * 1000) / elapsed);
     sampleFrames = 0;
     sampleStart = ts;
-    if (overlayEl && overlayVisible) {
-      const mode = uncappedActive ? 'UNCAPPED' : `${requestedFrameRate}fps`;
-      overlayEl.textContent = `${currentFps} FPS (${currentFrameMs.toFixed(1)} ms) [${mode}]`;
-    }
   }
 }
 
-export function setFpsOverlay(visible: boolean): void {
-  overlayVisible = visible;
-  ensureOverlay();
+export function setFpsOverlay(_visible: boolean): void {
+  // Overlay UI removed; keep no-op export for API compatibility.
 }
 
 export function getFpsStats(): FpsStats {
@@ -239,14 +194,11 @@ export const uncappedFpsMod: PopMod = {
   id: 'uncapped-fps',
   name: 'Uncapped FPS',
   description:
-    'Uncaps Lime/OpenFL 31fps framePeriod throttle to native display refresh rate with safe delta-time clamping and optional FPS overlay.',
+    'Uncaps Lime/OpenFL 31fps framePeriod throttle to native display refresh rate with safe delta-time clamping.',
   defaultEnabled: true,
   phase: 'pre-boot',
-  apply(ctx: PopModContext) {
+  apply(_ctx: PopModContext) {
     uncappedActive = true;
-    if (ctx.fpsOverlay) {
-      setFpsOverlay(true);
-    }
 
     // Lime/OpenFL classes live inside the Poptropica.js Haxe IIFE closure.
     // Haxe's closure helper f(a, b) calls b.bind(a) once per method and caches it

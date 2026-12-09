@@ -34,6 +34,10 @@
 #define MAX_USER_CREDITS         1000000
 #define GAME_CREDIT_REWARD       25
 #define GAME_REWARD_COOLDOWN_SEC 30
+#define DAILY_BONUS_CREDITS      500
+#define DAILY_BONUS_COOLDOWN_SEC 86400
+#define MAX_ADMIN_GRANT          100000
+#define MAX_STORE_ITEMS          4096
 
 static volatile sig_atomic_t g_running = 1;
 static int g_listen_fd = -1;
@@ -57,6 +61,99 @@ typedef struct {
 static SnapEntry g_snap_avatar_parts = { NULL, 0 };
 static SnapEntry g_snap_redeemable   = { NULL, 0 };
 static SnapEntry g_snap_npcs         = { NULL, 0 };
+
+typedef struct {
+    char id[65];
+    int price;
+} StoreItem;
+
+static StoreItem g_store_items[MAX_STORE_ITEMS];
+static size_t g_store_item_count = 0;
+
+static bool parse_i64_strict(const char *s, int64_t *out);
+
+static int store_lookup_price(const char *item_id) {
+    if (!item_id || !item_id[0]) return -1;
+    for (size_t i = 0; i < g_store_item_count; i++) {
+        if (strcmp(g_store_items[i].id, item_id) == 0) {
+            return g_store_items[i].price;
+        }
+    }
+    return -1;
+}
+
+static void store_catalog_parse(const char *buf, size_t len) {
+    g_store_item_count = 0;
+    if (!buf || len == 0) return;
+
+    const char *p = buf;
+    const char *end = buf + len;
+    while (p < end && g_store_item_count < MAX_STORE_ITEMS) {
+        const char *id_key = strstr(p, "\"id\":\"");
+        if (!id_key || id_key >= end) break;
+        const char *id_start = id_key + 6;
+        const char *id_end = memchr(id_start, '"', (size_t)(end - id_start));
+        if (!id_end) break;
+        size_t id_len = (size_t)(id_end - id_start);
+
+        /* Find closing brace of the current item object, skipping quoted strings */
+        const char *scan = id_end + 1;
+        const char *obj_end = NULL;
+        bool in_str = false;
+        while (scan < end) {
+            if (in_str) {
+                if (*scan == '\\' && scan + 1 < end) {
+                    scan += 2;
+                    continue;
+                }
+                if (*scan == '"') in_str = false;
+            } else {
+                if (*scan == '"') in_str = true;
+                else if (*scan == '}') {
+                    obj_end = scan;
+                    break;
+                }
+            }
+            scan++;
+        }
+        if (!obj_end) break;
+
+        if (id_len > 0 && id_len < sizeof(g_store_items[0].id)) {
+            char id_buf[65];
+            memcpy(id_buf, id_start, id_len);
+            id_buf[id_len] = '\0';
+
+            const char *price_key = strstr(id_end + 1, "\"price\":");
+            if (price_key && price_key < obj_end) {
+                const char *vp = price_key + 8;
+                while (vp < obj_end && (*vp == ' ' || *vp == '\t')) vp++;
+                bool quoted = false;
+                if (vp < obj_end && *vp == '"') {
+                    quoted = true;
+                    vp++;
+                }
+                const char *num_start = vp;
+                while (vp < obj_end && isdigit((unsigned char)*vp)) vp++;
+                size_t num_len = (size_t)(vp - num_start);
+                if (num_len > 0 && num_len < 16 && (!quoted || (vp < obj_end && *vp == '"'))) {
+                    char num_buf[16];
+                    memcpy(num_buf, num_start, num_len);
+                    num_buf[num_len] = '\0';
+                    int64_t price_val = 0;
+                    if (parse_i64_strict(num_buf, &price_val) &&
+                        price_val >= 0 && price_val <= MAX_USER_CREDITS &&
+                        store_lookup_price(id_buf) < 0) {
+                        memcpy(g_store_items[g_store_item_count].id, id_buf, id_len + 1);
+                        g_store_items[g_store_item_count].price = (int)price_val;
+                        g_store_item_count++;
+                    }
+                }
+            }
+        }
+
+        p = obj_end + 1;
+    }
+}
 
 static void snap_load_one(SnapEntry *e, const char *filename, const char *fallback) {
     char fp[768];
@@ -90,6 +187,7 @@ static void snap_cache_init(void) {
     snap_load_one(&g_snap_avatar_parts, "get_avatar_parts.php", "{\"M\":{},\"F\":{}}");
     snap_load_one(&g_snap_redeemable, "list_redeemable_items.php", "items_info={}");
     snap_load_one(&g_snap_npcs, "npcs.php", "[]");
+    store_catalog_parse(g_snap_redeemable.data, g_snap_redeemable.len);
 }
 
 static void snap_cache_free(void) {
@@ -426,9 +524,19 @@ static int db_init(const char *path) {
         "  score INTEGER NOT NULL,"
         "  created_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))"
         ");"
+        "CREATE TABLE IF NOT EXISTS wallet_ledger ("
+        "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "  user_id INTEGER NOT NULL,"
+        "  delta INTEGER NOT NULL,"
+        "  balance_after INTEGER NOT NULL,"
+        "  reason TEXT NOT NULL,"
+        "  item_id TEXT NOT NULL DEFAULT '',"
+        "  created_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))"
+        ");"
         "CREATE INDEX IF NOT EXISTS idx_highscores_game_score ON highscores(gamename, score DESC);"
         "CREATE INDEX IF NOT EXISTS idx_highscores_user_time ON highscores(user_id, created_at DESC);"
-        "CREATE INDEX IF NOT EXISTS idx_closet_looks_user ON closet_looks(user_id);";
+        "CREATE INDEX IF NOT EXISTS idx_closet_looks_user ON closet_looks(user_id);"
+        "CREATE INDEX IF NOT EXISTS idx_wallet_ledger_user ON wallet_ledger(user_id, id DESC);";
     char *err = NULL;
     if (sqlite3_exec(g_db, schema, NULL, NULL, &err) != SQLITE_OK) {
         fprintf(stderr, "sqlite3 schema error: %s\n", err ? err : "unknown");
@@ -436,6 +544,40 @@ static int db_init(const char *path) {
         return -1;
     }
     return 0;
+}
+
+static void db_ledger_record(int64_t uid, int64_t delta, int64_t balance_after,
+                             const char *reason, const char *item_id) {
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(g_db,
+            "INSERT INTO wallet_ledger (user_id, delta, balance_after, reason, item_id) "
+            "VALUES (?1, ?2, ?3, ?4, ?5)",
+            -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_int64(st, 1, uid);
+        sqlite3_bind_int64(st, 2, delta);
+        sqlite3_bind_int64(st, 3, balance_after);
+        sqlite3_bind_text(st, 4, reason ? reason : "", -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 5, item_id ? item_id : "", -1, SQLITE_TRANSIENT);
+        sqlite3_step(st);
+        sqlite3_finalize(st);
+    }
+}
+
+static bool is_valid_memstatus(const char *s) {
+    if (!s || !s[0]) return false;
+    return strcmp(s, "active-renew") == 0 ||
+           strcmp(s, "active-norenew") == 0 ||
+           strcmp(s, "expired") == 0 ||
+           strcmp(s, "none") == 0;
+}
+
+static int64_t get_daily_cooldown_sec(void) {
+    const char *env = getenv("POPPYTROPPY_DAILY_COOLDOWN_SEC");
+    if (env && env[0]) {
+        int64_t v = 0;
+        if (parse_i64_strict(env, &v) && v >= 0) return v;
+    }
+    return DAILY_BONUS_COOLDOWN_SEC;
 }
 
 /* Authenticate user by login + pass_hash (or dbid + pass_hash). Returns user_id or -1. */
@@ -729,7 +871,8 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         return;
     }
     if (strcmp(ep, "get_campaign_list_game.php") == 0) {
-        send_response(fd, 200, "OK", "text/plain", origin, "answer=ok&on_main=[]&off_main=[]", 32);
+        const char *resp = "answer=ok&on_main_json=[]&off_main_json=[]";
+        send_response(fd, 200, "OK", "text/plain", origin, resp, strlen(resp));
         buf_free(&out);
         return;
     }
@@ -790,6 +933,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
                 sqlite3_finalize(st);
                 if (rc == SQLITE_DONE) {
                     int64_t uid = sqlite3_last_insert_rowid(g_db);
+                    db_ledger_record(uid, 1000, 1000, "welcome_bonus", "");
                     Buf j; buf_init(&j);
                     build_login_json(&j, uid);
                     buf_appendf(&out, "answer=ok&dbid=%lld&login=", (long long)uid);
@@ -860,16 +1004,242 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             buf_append(&out, "answer=wrongpass&message=Unauthorized");
         } else {
             int credits = 1000;
+            char memstatus[64] = "active-renew";
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(g_db, "SELECT credits, memstatus FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
-                if (sqlite3_step(st) == SQLITE_ROW) credits = sqlite3_column_int(st, 0);
+                if (sqlite3_step(st) == SQLITE_ROW) {
+                    credits = sqlite3_column_int(st, 0);
+                    const char *ms = (const char *)sqlite3_column_text(st, 1);
+                    if (ms && ms[0]) snprintf(memstatus, sizeof(memstatus), "%s", ms);
+                }
                 sqlite3_finalize(st);
             }
-            buf_appendf(&out, "answer=ok&credits=%d&memstatus=active-renew", credits);
+            buf_appendf(&out, "answer=ok&credits=%d&memstatus=%s", credits, memstatus);
         }
     } else if (strcmp(ep, "get_mem_status.php") == 0) {
-        buf_append(&out, "answer=ok&memstatus=active-renew&memdate=2099-12-31");
+        char memstatus[64] = "active-renew";
+        if (uid > 0) {
+            sqlite3_stmt *st = NULL;
+            if (sqlite3_prepare_v2(g_db, "SELECT memstatus FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
+                sqlite3_bind_int64(st, 1, uid);
+                if (sqlite3_step(st) == SQLITE_ROW) {
+                    const char *ms = (const char *)sqlite3_column_text(st, 0);
+                    if (ms && ms[0]) snprintf(memstatus, sizeof(memstatus), "%s", ms);
+                }
+                sqlite3_finalize(st);
+            }
+        }
+        buf_appendf(&out, "answer=ok&status=%s&memstatus=%s&memdate=2099-12-31", memstatus, memstatus);
+    } else if (strcmp(ep, "wallet/balance") == 0) {
+        if (uid <= 0) {
+            pthread_mutex_unlock(&g_db_mu);
+            send_response(fd, 401, "Unauthorized", "application/json", origin,
+                          "{\"answer\":\"wrongpass\",\"message\":\"Unauthorized\"}", 47);
+            buf_free(&out);
+            return;
+        }
+        int64_t credits = 0;
+        char memstatus[64] = "active-renew";
+        sqlite3_stmt *st = NULL;
+        if (sqlite3_prepare_v2(g_db, "SELECT credits, memstatus FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
+            sqlite3_bind_int64(st, 1, uid);
+            if (sqlite3_step(st) == SQLITE_ROW) {
+                credits = sqlite3_column_int64(st, 0);
+                const char *ms = (const char *)sqlite3_column_text(st, 1);
+                if (ms && ms[0]) snprintf(memstatus, sizeof(memstatus), "%s", ms);
+            }
+            sqlite3_finalize(st);
+        }
+        buf_appendf(&out, "{\"answer\":\"ok\",\"credits\":%lld,\"memstatus\":", (long long)credits);
+        buf_append_json_str(&out, memstatus);
+        buf_append(&out, ",\"ledger\":[");
+        if (sqlite3_prepare_v2(g_db,
+                "SELECT id, delta, balance_after, reason, item_id, created_at "
+                "FROM wallet_ledger WHERE user_id=?1 ORDER BY id DESC LIMIT 20",
+                -1, &st, NULL) == SQLITE_OK) {
+            sqlite3_bind_int64(st, 1, uid);
+            bool first = true;
+            while (sqlite3_step(st) == SQLITE_ROW) {
+                if (!first) buf_append(&out, ",");
+                first = false;
+                buf_appendf(&out, "{\"id\":%lld,\"delta\":%lld,\"balance_after\":%lld,\"reason\":",
+                            (long long)sqlite3_column_int64(st, 0),
+                            (long long)sqlite3_column_int64(st, 1),
+                            (long long)sqlite3_column_int64(st, 2));
+                buf_append_json_str(&out, (const char *)sqlite3_column_text(st, 3));
+                buf_append(&out, ",\"item_id\":");
+                buf_append_json_str(&out, (const char *)sqlite3_column_text(st, 4));
+                buf_appendf(&out, ",\"created_at\":%lld}", (long long)sqlite3_column_int64(st, 5));
+            }
+            sqlite3_finalize(st);
+        }
+        buf_append(&out, "]}");
+        pthread_mutex_unlock(&g_db_mu);
+        send_response(fd, 200, "OK", "application/json", origin, out.data, out.len);
+        buf_free(&out);
+        return;
+    } else if (strcmp(ep, "wallet/daily") == 0) {
+        if (uid <= 0) {
+            pthread_mutex_unlock(&g_db_mu);
+            send_response(fd, 401, "Unauthorized", "application/json", origin,
+                          "{\"answer\":\"wrongpass\",\"message\":\"Unauthorized\"}", 47);
+            buf_free(&out);
+            return;
+        }
+        int64_t now = (int64_t)time(NULL);
+        int64_t cooldown = get_daily_cooldown_sec();
+        int64_t last_ts = 0;
+        int64_t cur_credits = 0;
+        sqlite3_stmt *st = NULL;
+        if (sqlite3_prepare_v2(g_db,
+                "SELECT COALESCE(MAX(created_at), 0) FROM wallet_ledger WHERE user_id=?1 AND reason='daily_bonus'",
+                -1, &st, NULL) == SQLITE_OK) {
+            sqlite3_bind_int64(st, 1, uid);
+            if (sqlite3_step(st) == SQLITE_ROW) last_ts = sqlite3_column_int64(st, 0);
+            sqlite3_finalize(st);
+        }
+        if (sqlite3_prepare_v2(g_db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
+            sqlite3_bind_int64(st, 1, uid);
+            if (sqlite3_step(st) == SQLITE_ROW) cur_credits = sqlite3_column_int64(st, 0);
+            sqlite3_finalize(st);
+        }
+        int64_t granted = 0;
+        if (last_ts == 0 || now - last_ts >= cooldown) {
+            int64_t old_credits = cur_credits;
+            if (sqlite3_prepare_v2(g_db,
+                    "UPDATE users SET credits = MIN(credits + ?1, ?2) WHERE id=?3",
+                    -1, &st, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(st, 1, DAILY_BONUS_CREDITS);
+                sqlite3_bind_int(st, 2, MAX_USER_CREDITS);
+                sqlite3_bind_int64(st, 3, uid);
+                sqlite3_step(st);
+                sqlite3_finalize(st);
+            }
+            if (sqlite3_prepare_v2(g_db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
+                sqlite3_bind_int64(st, 1, uid);
+                if (sqlite3_step(st) == SQLITE_ROW) cur_credits = sqlite3_column_int64(st, 0);
+                sqlite3_finalize(st);
+            }
+            granted = cur_credits - old_credits;
+            db_ledger_record(uid, granted, cur_credits, "daily_bonus", "");
+        }
+        buf_appendf(&out, "{\"answer\":\"ok\",\"granted\":%lld,\"credits\":%lld}",
+                    (long long)granted, (long long)cur_credits);
+        pthread_mutex_unlock(&g_db_mu);
+        send_response(fd, 200, "OK", "application/json", origin, out.data, out.len);
+        buf_free(&out);
+        return;
+    } else if (strcmp(ep, "wallet/grant") == 0) {
+        const char *env_tok = getenv("POPPYTROPPY_ADMIN_TOKEN");
+        const char *req_tok = param_get(ps, "admin_token", "");
+        if (!env_tok || !env_tok[0]) {
+            pthread_mutex_unlock(&g_db_mu);
+            send_response(fd, 403, "Forbidden", "application/json", origin,
+                          "{\"answer\":\"error\",\"message\":\"Admin grants disabled\"}", 51);
+            buf_free(&out);
+            return;
+        }
+        if (!req_tok[0] || !consttime_eq(env_tok, req_tok)) {
+            pthread_mutex_unlock(&g_db_mu);
+            send_response(fd, 401, "Unauthorized", "application/json", origin,
+                          "{\"answer\":\"wrongpass\",\"message\":\"Invalid admin token\"}", 54);
+            buf_free(&out);
+            return;
+        }
+        const char *target_login = param_get(ps, "target_login", "");
+        const char *amount_s = param_get(ps, "amount", "");
+        const char *new_mem = param_get(ps, "memstatus", "");
+        int64_t amount = 0;
+        if (!is_valid_login(target_login)) {
+            pthread_mutex_unlock(&g_db_mu);
+            send_response(fd, 400, "Bad Request", "application/json", origin,
+                          "{\"answer\":\"error\",\"message\":\"Invalid target_login\"}", 50);
+            buf_free(&out);
+            return;
+        }
+        if (amount_s[0]) {
+            if (!parse_i64_strict(amount_s, &amount) || amount < 1 || amount > MAX_ADMIN_GRANT) {
+                pthread_mutex_unlock(&g_db_mu);
+                send_response(fd, 400, "Bad Request", "application/json", origin,
+                              "{\"answer\":\"error\",\"message\":\"Invalid amount\"}", 44);
+                buf_free(&out);
+                return;
+            }
+        } else if (!new_mem[0]) {
+            pthread_mutex_unlock(&g_db_mu);
+            send_response(fd, 400, "Bad Request", "application/json", origin,
+                          "{\"answer\":\"error\",\"message\":\"Amount or memstatus required\"}", 58);
+            buf_free(&out);
+            return;
+        }
+        if (new_mem[0] && !is_valid_memstatus(new_mem)) {
+            pthread_mutex_unlock(&g_db_mu);
+            send_response(fd, 400, "Bad Request", "application/json", origin,
+                          "{\"answer\":\"error\",\"message\":\"Invalid memstatus\"}", 47);
+            buf_free(&out);
+            return;
+        }
+        int64_t target_uid = -1;
+        int64_t cur_credits = 0;
+        char cur_mem[64] = "active-renew";
+        sqlite3_stmt *st = NULL;
+        if (sqlite3_prepare_v2(g_db, "SELECT id, credits, memstatus FROM users WHERE login=?1", -1, &st, NULL) == SQLITE_OK) {
+            sqlite3_bind_text(st, 1, target_login, -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(st) == SQLITE_ROW) {
+                target_uid = sqlite3_column_int64(st, 0);
+                cur_credits = sqlite3_column_int64(st, 1);
+                const char *ms = (const char *)sqlite3_column_text(st, 2);
+                if (ms && ms[0]) snprintf(cur_mem, sizeof(cur_mem), "%s", ms);
+            }
+            sqlite3_finalize(st);
+        }
+        if (target_uid <= 0) {
+            pthread_mutex_unlock(&g_db_mu);
+            send_response(fd, 404, "Not Found", "application/json", origin,
+                          "{\"answer\":\"nologin\",\"message\":\"Target user not found\"}", 53);
+            buf_free(&out);
+            return;
+        }
+        int64_t granted = 0;
+        if (amount > 0) {
+            int64_t old_credits = cur_credits;
+            if (sqlite3_prepare_v2(g_db,
+                    "UPDATE users SET credits = MIN(credits + ?1, ?2) WHERE id=?3",
+                    -1, &st, NULL) == SQLITE_OK) {
+                sqlite3_bind_int64(st, 1, amount);
+                sqlite3_bind_int(st, 2, MAX_USER_CREDITS);
+                sqlite3_bind_int64(st, 3, target_uid);
+                sqlite3_step(st);
+                sqlite3_finalize(st);
+            }
+            if (sqlite3_prepare_v2(g_db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
+                sqlite3_bind_int64(st, 1, target_uid);
+                if (sqlite3_step(st) == SQLITE_ROW) cur_credits = sqlite3_column_int64(st, 0);
+                sqlite3_finalize(st);
+            }
+            granted = cur_credits - old_credits;
+            db_ledger_record(target_uid, granted, cur_credits, "admin_grant", "");
+        }
+        if (new_mem[0]) {
+            if (sqlite3_prepare_v2(g_db, "UPDATE users SET memstatus=?1 WHERE id=?2", -1, &st, NULL) == SQLITE_OK) {
+                sqlite3_bind_text(st, 1, new_mem, -1, SQLITE_TRANSIENT);
+                sqlite3_bind_int64(st, 2, target_uid);
+                sqlite3_step(st);
+                sqlite3_finalize(st);
+            }
+            snprintf(cur_mem, sizeof(cur_mem), "%s", new_mem);
+        }
+        buf_append(&out, "{\"answer\":\"ok\",\"login\":");
+        buf_append_json_str(&out, target_login);
+        buf_appendf(&out, ",\"granted\":%lld,\"credits\":%lld,\"memstatus\":",
+                    (long long)granted, (long long)cur_credits);
+        buf_append_json_str(&out, cur_mem);
+        buf_append(&out, "}");
+        pthread_mutex_unlock(&g_db_mu);
+        send_response(fd, 200, "OK", "application/json", origin, out.data, out.len);
+        buf_free(&out);
+        return;
     } else if (strcmp(ep, "save_event.php") == 0) {
         const char *ev = param_get(ps, "event_name", "");
         if (uid <= 0) {
@@ -939,6 +1309,11 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         bool cost_ok = true;
         if (cost_s && cost_s[0]) {
             cost_ok = parse_i64_strict(cost_s, &cost);
+        } else if (is_valid_item_id(iid)) {
+            int catalog_price = store_lookup_price(iid);
+            if (catalog_price > 0) {
+                cost = catalog_price;
+            }
         }
         if (uid <= 0) {
             http_code = 401; http_status = "Unauthorized";
@@ -986,6 +1361,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
                         sqlite3_step(st);
                         sqlite3_finalize(st);
                     }
+                    db_ledger_record(uid, -cost, cur_credits, "store_purchase", iid);
                     buf_appendf(&out, "answer=ok&credits=%lld", (long long)cur_credits);
                 }
             }
@@ -1432,6 +1808,13 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
                 sqlite3_finalize(st);
             }
             if (award > 0) {
+                int64_t old_credits = 0;
+                int64_t new_credits = 0;
+                if (sqlite3_prepare_v2(g_db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
+                    sqlite3_bind_int64(st, 1, uid);
+                    if (sqlite3_step(st) == SQLITE_ROW) old_credits = sqlite3_column_int64(st, 0);
+                    sqlite3_finalize(st);
+                }
                 if (sqlite3_prepare_v2(g_db,
                         "UPDATE users SET credits = MIN(credits + ?1, ?2) WHERE id=?3",
                         -1, &st, NULL) == SQLITE_OK) {
@@ -1440,6 +1823,15 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
                     sqlite3_bind_int64(st, 3, uid);
                     sqlite3_step(st);
                     sqlite3_finalize(st);
+                }
+                if (sqlite3_prepare_v2(g_db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
+                    sqlite3_bind_int64(st, 1, uid);
+                    if (sqlite3_step(st) == SQLITE_ROW) new_credits = sqlite3_column_int64(st, 0);
+                    sqlite3_finalize(st);
+                }
+                int64_t delta = new_credits - old_credits;
+                if (delta > 0) {
+                    db_ledger_record(uid, delta, new_credits, "arcade_reward", "");
                 }
             }
             buf_appendf(&out, "answer=ok&credits=%d", award);
@@ -1662,6 +2054,12 @@ static void *client_thread(void *arg) {
         goto done;
     }
 
+    /* NetworkMonitor.check() sends unauthenticated HEAD /status.php to verify connectivity */
+    if (strcmp(method, "HEAD") == 0) {
+        send_response(fd, 200, "OK", "text/plain", origin, "", 0);
+        goto done;
+    }
+
     /* Split path and query */
     char path[1024];
     const char *qmark = strchr(target, '?');
@@ -1679,6 +2077,7 @@ static void *client_thread(void *arg) {
         path[0] == '/' &&
         strstr(path, ".php") == NULL &&
         strncmp(path, "/interface/", 11) != 0 &&
+        strncmp(path, "/wallet/", 8) != 0 &&
         strncmp(path, "/pop/api/", 9) != 0 &&
         strncmp(path, "/api/", 5) != 0 &&
         strcmp(path, "/healthz") != 0) {
@@ -1798,9 +2197,9 @@ int main(int argc, char **argv) {
     }
 
     fprintf(stderr,
-            "[poppytroppy-server] listening on %s:%d (db=%s, snapshots=%s, max_conns=%d, cached_snaps=%zu+%zu+%zu)\n",
+            "[poppytroppy-server] listening on %s:%d (db=%s, snapshots=%s, max_conns=%d, cached_snaps=%zu+%zu+%zu, store_items=%zu)\n",
             g_bind_host, g_bind_port, g_db_path, g_snap_dir, MAX_CONCURRENT_CONNS,
-            g_snap_avatar_parts.len, g_snap_redeemable.len, g_snap_npcs.len);
+            g_snap_avatar_parts.len, g_snap_redeemable.len, g_snap_npcs.len, g_store_item_count);
 
     while (g_running) {
         struct sockaddr_in cli;

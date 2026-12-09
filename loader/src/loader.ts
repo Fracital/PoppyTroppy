@@ -143,7 +143,7 @@ declare global {
     }
 
     window.lime.embed('Poptropica', 'haxeContent', 960, 540, {
-      parameters: { isMobile },
+      parameters: { isMobile, cmg_iframe: '1' },
     });
 
     if (window.PoppyMods && typeof window.PoppyMods.runPostBoot === 'function') {

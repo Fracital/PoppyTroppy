@@ -1,0 +1,589 @@
+#include "pop_gaf.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define POP_GAF_MAX_RECURSION 8
+
+typedef struct {
+    const uint8_t *data;
+    size_t len;
+    size_t pos;
+} gaf_reader_t;
+
+typedef struct {
+    uint32_t object_id;
+    uint32_t atlas_id_ref;
+    uint16_t type; /* 0 = texture, 1 = textField, 2 = timeline */
+} gaf_anim_obj_t;
+
+typedef struct {
+    uint32_t object_id_ref;
+    int32_t depth;
+    float alpha;
+    float a, b, c, d, tx, ty;
+} gaf_change_t;
+
+typedef struct {
+    uint32_t timeline_id;
+    bool is_root_link;
+    float rect_x, rect_y, rect_w, rect_h;
+    float pivot_x, pivot_y;
+
+    size_t elem_start;
+    size_t elem_count;
+
+    gaf_anim_obj_t *objs;
+    size_t obj_count;
+    size_t obj_cap;
+
+    gaf_change_t *f1_changes;
+    size_t f1_count;
+    size_t f1_cap;
+} gaf_timeline_t;
+
+typedef struct {
+    PopGafAtlasElement *elements;
+    size_t element_count;
+    size_t element_cap;
+
+    gaf_timeline_t *timelines;
+    size_t timeline_count;
+    size_t timeline_cap;
+
+    PopGafPlacement *placements;
+    size_t placement_count;
+    size_t placement_cap;
+
+    uint8_t fps;
+    uint16_t stage_w;
+    uint16_t stage_h;
+} gaf_parse_ctx_t;
+
+static bool rd_u8(gaf_reader_t *r, uint8_t *out) {
+    if (r->pos + 1 > r->len) return false;
+    *out = r->data[r->pos++];
+    return true;
+}
+
+static bool rd_u16(gaf_reader_t *r, uint16_t *out) {
+    if (r->pos + 2 > r->len) return false;
+    const uint8_t *p = r->data + r->pos;
+    *out = (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+    r->pos += 2;
+    return true;
+}
+
+static bool rd_i16(gaf_reader_t *r, int16_t *out) {
+    uint16_t v = 0;
+    if (!rd_u16(r, &v)) return false;
+    *out = (int16_t)v;
+    return true;
+}
+
+static bool rd_u32(gaf_reader_t *r, uint32_t *out) {
+    if (r->pos + 4 > r->len) return false;
+    const uint8_t *p = r->data + r->pos;
+    *out = (uint32_t)p[0]
+         | ((uint32_t)p[1] << 8)
+         | ((uint32_t)p[2] << 16)
+         | ((uint32_t)p[3] << 24);
+    r->pos += 4;
+    return true;
+}
+
+static bool rd_i32(gaf_reader_t *r, int32_t *out) {
+    uint32_t v = 0;
+    if (!rd_u32(r, &v)) return false;
+    *out = (int32_t)v;
+    return true;
+}
+
+static bool rd_f32(gaf_reader_t *r, float *out) {
+    uint32_t bits = 0;
+    if (!rd_u32(r, &bits)) return false;
+    memcpy(out, &bits, sizeof(float));
+    return true;
+}
+
+static bool rd_skip(gaf_reader_t *r, size_t n) {
+    if (n > r->len - r->pos) return false;
+    r->pos += n;
+    return true;
+}
+
+static bool rd_skip_utf(gaf_reader_t *r) {
+    uint16_t slen = 0;
+    if (!rd_u16(r, &slen)) return false;
+    return rd_skip(r, slen);
+}
+
+static bool rd_utf_eq(gaf_reader_t *r, const char *lit, bool *out_eq) {
+    uint16_t slen = 0;
+    if (!rd_u16(r, &slen)) return false;
+    if (slen > r->len - r->pos) return false;
+    size_t lit_len = strlen(lit);
+    *out_eq = (slen == lit_len && memcmp(r->data + r->pos, lit, lit_len) == 0);
+    r->pos += slen;
+    return true;
+}
+
+static bool push_element(gaf_parse_ctx_t *ctx, const PopGafAtlasElement *elem) {
+    if (ctx->element_count == ctx->element_cap) {
+        size_t ncap = ctx->element_cap ? ctx->element_cap * 2 : 32;
+        PopGafAtlasElement *nbuf = realloc(ctx->elements, ncap * sizeof(*nbuf));
+        if (!nbuf) return false;
+        ctx->elements = nbuf;
+        ctx->element_cap = ncap;
+    }
+    ctx->elements[ctx->element_count++] = *elem;
+    return true;
+}
+
+static bool push_anim_obj(gaf_timeline_t *tl, const gaf_anim_obj_t *obj) {
+    if (tl->obj_count == tl->obj_cap) {
+        size_t ncap = tl->obj_cap ? tl->obj_cap * 2 : 16;
+        gaf_anim_obj_t *nbuf = realloc(tl->objs, ncap * sizeof(*nbuf));
+        if (!nbuf) return false;
+        tl->objs = nbuf;
+        tl->obj_cap = ncap;
+    }
+    tl->objs[tl->obj_count++] = *obj;
+    return true;
+}
+
+static bool push_change(gaf_timeline_t *tl, const gaf_change_t *chg) {
+    if (tl->f1_count == tl->f1_cap) {
+        size_t ncap = tl->f1_cap ? tl->f1_cap * 2 : 16;
+        gaf_change_t *nbuf = realloc(tl->f1_changes, ncap * sizeof(*nbuf));
+        if (!nbuf) return false;
+        tl->f1_changes = nbuf;
+        tl->f1_cap = ncap;
+    }
+    tl->f1_changes[tl->f1_count++] = *chg;
+    return true;
+}
+
+static bool push_placement(gaf_parse_ctx_t *ctx, const PopGafPlacement *pl) {
+    if (ctx->placement_count == ctx->placement_cap) {
+        size_t ncap = ctx->placement_cap ? ctx->placement_cap * 2 : 32;
+        PopGafPlacement *nbuf = realloc(ctx->placements, ncap * sizeof(*nbuf));
+        if (!nbuf) return false;
+        ctx->placements = nbuf;
+        ctx->placement_cap = ncap;
+    }
+    ctx->placements[ctx->placement_count++] = *pl;
+    return true;
+}
+
+static bool parse_tag_atlas(gaf_reader_t *tr, int16_t tag_id,
+                            gaf_parse_ctx_t *ctx, gaf_timeline_t *tl) {
+    float tag_scale = 1.0f;
+    uint8_t atlas_count = 0;
+    if (!rd_f32(tr, &tag_scale) || !rd_u8(tr, &atlas_count)) return false;
+    if (tag_scale <= 0.0f) tag_scale = 1.0f;
+
+    for (uint8_t i = 0; i < atlas_count; i++) {
+        uint32_t aid = 0;
+        uint8_t src_count = 0;
+        if (!rd_u32(tr, &aid) || !rd_u8(tr, &src_count)) return false;
+        for (uint8_t j = 0; j < src_count; j++) {
+            float csf = 0.0f;
+            if (!rd_skip_utf(tr) || !rd_f32(tr, &csf)) return false;
+        }
+    }
+
+    uint32_t elem_count = 0;
+    if (!rd_u32(tr, &elem_count)) return false;
+
+    if (tl->elem_count == 0) {
+        tl->elem_start = ctx->element_count;
+    }
+
+    for (uint32_t i = 0; i < elem_count; i++) {
+        PopGafAtlasElement el;
+        memset(&el, 0, sizeof(el));
+
+        float elem_scale = 1.0f;
+        if (!rd_f32(tr, &el.pivot_x) || !rd_f32(tr, &el.pivot_y)) return false;
+        if (!rd_f32(tr, &el.x) || !rd_f32(tr, &el.y)) return false;
+        if (tag_id == 1 || tag_id == 8) {
+            if (!rd_f32(tr, &elem_scale)) return false;
+        }
+        if (elem_scale <= 0.0f) elem_scale = 1.0f;
+        el.scale = elem_scale * tag_scale;
+
+        if (!rd_f32(tr, &el.w) || !rd_f32(tr, &el.h)) return false;
+        if (!rd_u32(tr, &el.atlas_id) || !rd_u32(tr, &el.id)) return false;
+
+        if (tag_id == 8 || tag_id == 15) {
+            uint8_t has_s9 = 0;
+            if (!rd_u8(tr, &has_s9)) return false;
+            if (has_s9 && !rd_skip(tr, 16)) return false;
+        }
+        if (tag_id == 15) {
+            uint8_t is_rot = 0;
+            /* Skip extra scaleX/scaleY floats, read rotation flag, skip linkage string. */
+            if (!rd_skip(tr, 8) || !rd_u8(tr, &is_rot) || !rd_skip_utf(tr)) return false;
+            el.is_rotated = (is_rot != 0);
+        }
+
+        if (!push_element(ctx, &el)) return false;
+        tl->elem_count++;
+    }
+    return true;
+}
+
+static bool parse_tag_anim_objects(gaf_reader_t *tr, gaf_timeline_t *tl) {
+    uint32_t count = 0;
+    if (!rd_u32(tr, &count)) return false;
+    for (uint32_t i = 0; i < count; i++) {
+        gaf_anim_obj_t obj;
+        if (!rd_u32(tr, &obj.object_id) ||
+            !rd_u32(tr, &obj.atlas_id_ref) ||
+            !rd_u16(tr, &obj.type)) {
+            return false;
+        }
+        if (!push_anim_obj(tl, &obj)) return false;
+    }
+    return true;
+}
+
+static bool skip_effect(gaf_reader_t *tr) {
+    uint32_t etype = 0;
+    if (!rd_u32(tr, &etype)) return false;
+    switch (etype) {
+        case 0: /* DropShadow: u32 color + 5 floats + 2 bools */
+            return rd_skip(tr, 4 + 20 + 2);
+        case 1: /* Blur: 2 floats */
+            return rd_skip(tr, 8);
+        case 2: /* Glow: u32 color + 3 floats + 2 bools */
+            return rd_skip(tr, 4 + 12 + 2);
+        case 6: /* ColorMatrix: 20 floats */
+            return rd_skip(tr, 80);
+        default:
+            return false;
+    }
+}
+
+static bool parse_tag_frames2(gaf_reader_t *tr, gaf_timeline_t *tl) {
+    uint32_t frame_count = 0;
+    if (!rd_u32(tr, &frame_count)) return false;
+    if (frame_count == 0) return true;
+
+    /* Frame 1 is the initial display list; remaining frames are bounded by tag_len. */
+    uint32_t frame_id = 0;
+    uint8_t has_changes = 0;
+    uint8_t has_actions = 0;
+    if (!rd_u32(tr, &frame_id) || !rd_u8(tr, &has_changes) || !rd_u8(tr, &has_actions)) {
+        return false;
+    }
+    (void)frame_id;
+    (void)has_actions;
+
+    if (!has_changes) return true;
+
+    uint32_t change_count = 0;
+    if (!rd_u32(tr, &change_count)) return false;
+
+    for (uint32_t i = 0; i < change_count; i++) {
+        uint8_t has_ct = 0, has_mask = 0, has_fx = 0;
+        gaf_change_t chg;
+        memset(&chg, 0, sizeof(chg));
+
+        if (!rd_u8(tr, &has_ct) || !rd_u8(tr, &has_mask) || !rd_u8(tr, &has_fx)) {
+            return false;
+        }
+        if (!rd_u32(tr, &chg.object_id_ref) || !rd_i32(tr, &chg.depth) || !rd_f32(tr, &chg.alpha)) {
+            return false;
+        }
+        if (!rd_f32(tr, &chg.a) || !rd_f32(tr, &chg.b) ||
+            !rd_f32(tr, &chg.c) || !rd_f32(tr, &chg.d) ||
+            !rd_f32(tr, &chg.tx) || !rd_f32(tr, &chg.ty)) {
+            return false;
+        }
+        if (has_ct && !rd_skip(tr, 28)) return false;
+        if (has_fx) {
+            uint8_t fx_count = 0;
+            if (!rd_u8(tr, &fx_count)) return false;
+            for (uint8_t k = 0; k < fx_count; k++) {
+                if (!skip_effect(tr)) return false;
+            }
+        }
+        if (has_mask && !rd_skip(tr, 4)) return false;
+
+        if (!push_change(tl, &chg)) return false;
+    }
+    return true;
+}
+
+static bool parse_tag_timeline(gaf_reader_t *tr, gaf_parse_ctx_t *ctx) {
+    if (ctx->timeline_count == ctx->timeline_cap) {
+        size_t ncap = ctx->timeline_cap ? ctx->timeline_cap * 2 : 8;
+        gaf_timeline_t *nbuf = realloc(ctx->timelines, ncap * sizeof(*nbuf));
+        if (!nbuf) return false;
+        ctx->timelines = nbuf;
+        ctx->timeline_cap = ncap;
+    }
+
+    size_t tl_idx = ctx->timeline_count++;
+    gaf_timeline_t *tl = &ctx->timelines[tl_idx];
+    memset(tl, 0, sizeof(*tl));
+
+    uint32_t frame_count = 0;
+    uint8_t has_linkage = 0;
+    if (!rd_u32(tr, &tl->timeline_id) || !rd_u32(tr, &frame_count)) return false;
+    if (!rd_f32(tr, &tl->rect_x) || !rd_f32(tr, &tl->rect_y) ||
+        !rd_f32(tr, &tl->rect_w) || !rd_f32(tr, &tl->rect_h)) {
+        return false;
+    }
+    if (!rd_f32(tr, &tl->pivot_x) || !rd_f32(tr, &tl->pivot_y)) return false;
+    if (!rd_u8(tr, &has_linkage)) return false;
+    if (has_linkage) {
+        if (!rd_utf_eq(tr, "rootTimeline", &tl->is_root_link)) return false;
+    }
+
+    while (tr->pos + 6 <= tr->len) {
+        int16_t tid = 0;
+        uint32_t tlen = 0;
+        if (!rd_i16(tr, &tid) || !rd_u32(tr, &tlen)) return false;
+        if (tid == 0) break;
+        if (tlen > tr->len - tr->pos) return false;
+
+        gaf_reader_t sub = { tr->data + tr->pos, tlen, 0 };
+        tr->pos += tlen;
+
+        /* Re-fetch pointer in case nested allocation ever grows ctx->timelines. */
+        tl = &ctx->timelines[tl_idx];
+        if (tid == 1 || tid == 8 || tid == 15) {
+            if (!parse_tag_atlas(&sub, tid, ctx, tl)) return false;
+        } else if (tid == 3 || tid == 10) {
+            if (!parse_tag_anim_objects(&sub, tl)) return false;
+        } else if (tid == 12) {
+            if (!parse_tag_frames2(&sub, tl)) return false;
+        }
+    }
+    return true;
+}
+
+static int cmp_change_depth(const void *pa, const void *pb) {
+    const gaf_change_t *a = (const gaf_change_t *)pa;
+    const gaf_change_t *b = (const gaf_change_t *)pb;
+    if (a->depth < b->depth) return -1;
+    if (a->depth > b->depth) return 1;
+    return 0;
+}
+
+static int32_t find_element_index(const gaf_parse_ctx_t *ctx, const gaf_timeline_t *tl,
+                                  uint32_t element_id) {
+    /* Prefer elements defined in the same timeline to avoid cross-timeline ID reuse. */
+    for (size_t i = 0; i < tl->elem_count; i++) {
+        size_t idx = tl->elem_start + i;
+        if (ctx->elements[idx].id == element_id) {
+            return (int32_t)idx;
+        }
+    }
+    for (size_t i = 0; i < ctx->element_count; i++) {
+        if (ctx->elements[i].id == element_id) {
+            return (int32_t)i;
+        }
+    }
+    return -1;
+}
+
+static const gaf_timeline_t *find_timeline_by_id(const gaf_parse_ctx_t *ctx, uint32_t tid) {
+    for (size_t i = 0; i < ctx->timeline_count; i++) {
+        if (ctx->timelines[i].timeline_id == tid) {
+            return &ctx->timelines[i];
+        }
+    }
+    return NULL;
+}
+
+static bool flatten_timeline(gaf_parse_ctx_t *ctx, const gaf_timeline_t *tl,
+                             float pa, float pb, float pc, float pd, float ptx, float pty,
+                             float parent_alpha, int depth_level) {
+    if (!tl || depth_level > POP_GAF_MAX_RECURSION || tl->f1_count == 0) {
+        return true;
+    }
+
+    gaf_change_t *sorted = malloc(tl->f1_count * sizeof(*sorted));
+    if (!sorted) return false;
+    memcpy(sorted, tl->f1_changes, tl->f1_count * sizeof(*sorted));
+    qsort(sorted, tl->f1_count, sizeof(*sorted), cmp_change_depth);
+
+    bool ok = true;
+    for (size_t i = 0; i < tl->f1_count && ok; i++) {
+        const gaf_change_t *ch = &sorted[i];
+        float eff_alpha = parent_alpha * ch->alpha;
+        if (eff_alpha <= 0.001f) continue;
+
+        const gaf_anim_obj_t *obj = NULL;
+        for (size_t j = 0; j < tl->obj_count; j++) {
+            if (tl->objs[j].object_id == ch->object_id_ref) {
+                obj = &tl->objs[j];
+                break;
+            }
+        }
+        if (!obj) continue;
+
+        /* Concatenate parent * child 2D affine matrices (OpenFL/Canvas2D convention). */
+        float ma  = pa * ch->a  + pc * ch->b;
+        float mb  = pb * ch->a  + pd * ch->b;
+        float mc  = pa * ch->c  + pc * ch->d;
+        float md  = pb * ch->c  + pd * ch->d;
+        float mtx = pa * ch->tx + pc * ch->ty + ptx;
+        float mty = pb * ch->tx + pd * ch->ty + pty;
+
+        if (obj->type == 0) {
+            int32_t eidx = find_element_index(ctx, tl, obj->atlas_id_ref);
+            if (eidx >= 0) {
+                PopGafPlacement pl;
+                pl.object_id = obj->object_id;
+                pl.element_id = obj->atlas_id_ref;
+                pl.element_index = eidx;
+                pl.a = ma;
+                pl.b = mb;
+                pl.c = mc;
+                pl.d = md;
+                pl.tx = mtx;
+                pl.ty = mty;
+                pl.alpha = eff_alpha;
+                pl.depth = (int32_t)ctx->placement_count;
+                ok = push_placement(ctx, &pl);
+            }
+        } else if (obj->type == 2) {
+            const gaf_timeline_t *sub = find_timeline_by_id(ctx, obj->atlas_id_ref);
+            if (sub) {
+                ok = flatten_timeline(ctx, sub, ma, mb, mc, md, mtx, mty,
+                                      eff_alpha, depth_level + 1);
+            }
+        }
+    }
+
+    free(sorted);
+    return ok;
+}
+
+static void ctx_free(gaf_parse_ctx_t *ctx) {
+    for (size_t i = 0; i < ctx->timeline_count; i++) {
+        free(ctx->timelines[i].objs);
+        free(ctx->timelines[i].f1_changes);
+    }
+    free(ctx->timelines);
+    free(ctx->elements);
+    free(ctx->placements);
+}
+
+bool pop_gaf_parse(pop_arena_t *arena, const uint8_t *payload, size_t payload_len,
+                   PopGafScene *out_scene) {
+    if (!arena || !payload || payload_len < 8 || !out_scene) {
+        return false;
+    }
+    memset(out_scene, 0, sizeof(*out_scene));
+
+    gaf_reader_t r = { payload, payload_len, 0 };
+
+    /* V4/V5 post-header metadata: scaleValues[] and csfValues[]. */
+    uint32_t scale_count = 0;
+    if (!rd_u32(&r, &scale_count) || !rd_skip(&r, (size_t)scale_count * 4u)) {
+        return false;
+    }
+    uint32_t csf_count = 0;
+    if (!rd_u32(&r, &csf_count) || !rd_skip(&r, (size_t)csf_count * 4u)) {
+        return false;
+    }
+
+    gaf_parse_ctx_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+
+    while (r.pos + 6 <= r.len) {
+        int16_t tid = 0;
+        uint32_t tlen = 0;
+        if (!rd_i16(&r, &tid) || !rd_u32(&r, &tlen)) {
+            ctx_free(&ctx);
+            return false;
+        }
+        if (tid == 0) break;
+        if (tlen > r.len - r.pos) {
+            ctx_free(&ctx);
+            return false;
+        }
+
+        gaf_reader_t sub = { r.data + r.pos, tlen, 0 };
+        r.pos += tlen;
+
+        if (tid == 9) {
+            uint32_t stage_color = 0;
+            if (!rd_u8(&sub, &ctx.fps) || !rd_u32(&sub, &stage_color) ||
+                !rd_u16(&sub, &ctx.stage_w) || !rd_u16(&sub, &ctx.stage_h)) {
+                ctx_free(&ctx);
+                return false;
+            }
+            (void)stage_color;
+        } else if (tid == 13) {
+            if (!parse_tag_timeline(&sub, &ctx)) {
+                ctx_free(&ctx);
+                return false;
+            }
+        }
+    }
+
+    /* Locate root timeline (prefer linkage "rootTimeline", then id == 0, else first). */
+    const gaf_timeline_t *root = NULL;
+    for (size_t i = 0; i < ctx.timeline_count; i++) {
+        if (ctx.timelines[i].is_root_link) {
+            root = &ctx.timelines[i];
+            break;
+        }
+    }
+    if (!root) {
+        root = find_timeline_by_id(&ctx, 0);
+    }
+    if (!root && ctx.timeline_count > 0) {
+        root = &ctx.timelines[0];
+    }
+
+    if (root) {
+        out_scene->root_rect_x = root->rect_x;
+        out_scene->root_rect_y = root->rect_y;
+        out_scene->root_rect_w = root->rect_w;
+        out_scene->root_rect_h = root->rect_h;
+        out_scene->root_pivot_x = root->pivot_x;
+        out_scene->root_pivot_y = root->pivot_y;
+        if (!flatten_timeline(&ctx, root, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0)) {
+            ctx_free(&ctx);
+            return false;
+        }
+    }
+
+    out_scene->fps = ctx.fps;
+    out_scene->stage_w = ctx.stage_w;
+    out_scene->stage_h = ctx.stage_h;
+
+    if (ctx.element_count > 0) {
+        out_scene->elements = pop_arena_alloc(
+            arena, ctx.element_count * sizeof(PopGafAtlasElement), _Alignof(PopGafAtlasElement));
+        if (!out_scene->elements) {
+            ctx_free(&ctx);
+            return false;
+        }
+        memcpy(out_scene->elements, ctx.elements, ctx.element_count * sizeof(PopGafAtlasElement));
+        out_scene->element_count = ctx.element_count;
+    }
+
+    if (ctx.placement_count > 0) {
+        out_scene->placements = pop_arena_alloc(
+            arena, ctx.placement_count * sizeof(PopGafPlacement), _Alignof(PopGafPlacement));
+        if (!out_scene->placements) {
+            ctx_free(&ctx);
+            return false;
+        }
+        memcpy(out_scene->placements, ctx.placements, ctx.placement_count * sizeof(PopGafPlacement));
+        out_scene->placement_count = ctx.placement_count;
+    }
+
+    ctx_free(&ctx);
+    return true;
+}

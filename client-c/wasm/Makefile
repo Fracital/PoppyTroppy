@@ -1,16 +1,18 @@
 EMCC ?= /home/dev/emsdk/upstream/emscripten/emcc
 
-CFLAGS = -std=c11 -O2 -Wall -Wextra -Werror -I../include
+CFLAGS = -std=c11 -O2 -Wall -Wextra -Werror -I../include -Isrc
 
 SRCS = \
 	../src/pop_arena.c \
 	../src/pop_xml.c \
 	../src/pop_scene.c \
 	../src/pop_engine.c \
+	../src/pop_gaf.c \
+	src/pop_dom.c \
 	src/wasm_main.c
 
-EXPORTED_FUNCS = ["_malloc","_free","_popc_init","_popc_load_bundle","_popc_frame","_popc_key","_popc_pointer","_popc_get_stats","_popc_resize"]
-EXPORTED_RUNTIME = ["ccall","cwrap","UTF8ToString","stringToUTF8","lengthBytesUTF8","HEAPU8"]
+EXPORTED_FUNCS = ["_malloc","_free","_popc_init","_popc_resize","_popc_load_bundle","_popc_load_gaf_layer","_popc_scene_ready","_popc_ui_event","_popc_login_result","_popc_frame","_popc_key","_popc_pointer","_popc_get_stats"]
+EXPORTED_RUNTIME = ["ccall","cwrap","UTF8ToString","stringToUTF8","stringToNewUTF8","lengthBytesUTF8","HEAPU8"]
 
 EMFLAGS = \
 	-sWASM=1 \
@@ -26,7 +28,7 @@ DIST_DIR = dist
 
 .PHONY: all clean
 
-all: $(DIST_DIR)/popc.js $(DIST_DIR)/index.html
+all: $(DIST_DIR)/popc.js $(DIST_DIR)/index.html $(DIST_DIR)/pm
 
 $(DIST_DIR):
 	mkdir -p $(DIST_DIR)
@@ -36,6 +38,10 @@ $(DIST_DIR)/popc.js: $(SRCS) | $(DIST_DIR)
 
 $(DIST_DIR)/index.html: index.html | $(DIST_DIR)
 	cp index.html $(DIST_DIR)/index.html
+
+$(DIST_DIR)/pm: pm | $(DIST_DIR)
+	rm -rf $(DIST_DIR)/pm
+	cp -r pm $(DIST_DIR)/pm
 
 clean:
 	rm -rf $(DIST_DIR)

@@ -3,22 +3,24 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PoppyTroppy C/WASM Client</title>
+  <title>PoppyTroppy</title>
   <style>
+    @font-face {
+      font-family: 'Montserrat';
+      font-style: normal;
+      font-weight: 400;
+      font-display: swap;
+      src: url('pm/montserrat-latin-400-normal.woff2') format('woff2');
+    }
+
     :root {
-      --pp-page: #000000;
-      --pp-card: #05070c;
-      --pp-text: #ffffff;
-      --pp-muted: #9a9a9a;
-      --pp-border: #b6b6b6;
-      --pp-link: #4ca9fb;
-      --pp-link-hover: #71cffe;
-      --pp-accent: #e8ed58;
-      --pp-raised: #1a1a1a;
-      --pp-hover: #252525;
-      --pp-ok: #4ade80;
-      --pp-warn: #facc15;
-      --pp-err: #f87171;
+      --pm-page: #000;
+      --pm-text: #fff;
+      --pm-border: #b6b6b6;
+      --pm-accent: #e8ed58;
+      --pm-accent-hover: #fbff96;
+      --pm-accent-active: #c1c55d;
+      --pm-on-accent: #000;
     }
 
     *, *::before, *::after {
@@ -31,242 +33,879 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background-color: var(--pp-page);
-      background-image: radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 0);
-      background-size: 16px 16px;
-      color: var(--pp-text);
-      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      background: #000 url('pm/noise.png');
+      color: var(--pm-text);
+      font-family: 'Montserrat', sans-serif;
     }
 
-    .wrapper {
-      width: 97%;
-      height: 100vh;
-      height: 100dvh;
-      margin: 0 auto;
-      padding: 10px 0;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
+    body > .wrapper {
+      position: relative;
+      display: block;
+      width: 96%;
+      margin: auto;
+      padding-top: 10px;
     }
 
-    .head {
-      flex: 0 0 auto;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 10px 14px;
-      min-height: 58px;
-      padding: 7px 14px;
-      border: 1px solid var(--pp-border);
-      border-radius: 5px;
-      background: repeating-linear-gradient(
-        -45deg,
-        #000000 0px,
-        #000000 4px,
-        #0c0c0c 4px,
-        #0c0c0c 8px
-      );
-    }
-
-    .head-brand {
-      display: flex;
-      align-items: baseline;
-      flex-wrap: wrap;
-      gap: 6px 12px;
-      min-width: 0;
-    }
-
-    .head h1 {
-      margin: 0;
-      font-size: 1.15rem;
-      font-weight: 800;
-      letter-spacing: 0.01em;
-    }
-
-    .head h1 a {
-      color: var(--pp-text);
+    .noStyle {
+      color: inherit;
       text-decoration: none;
     }
 
-    .head h1 a:hover {
-      color: var(--pp-link-hover);
+    /* Exact PowerMouse header card */
+    .head {
+      position: relative;
+      display: table;
+      width: calc(100% - 11px);
+      height: 60px;
+      border: 1px solid var(--pm-border);
+      border-radius: 5px;
+      background: #000 url('pm/header-background.png');
+      color: #fff;
+      padding: 5px;
     }
 
-    .splash {
+    .head > h1 {
+      display: table-cell;
+      vertical-align: middle;
+      margin: 0;
+      padding-left: 14px;
+      font-size: 28px;
+      font-weight: 400;
+      letter-spacing: 0.01em;
+    }
+
+    .git {
+      border: 2px solid var(--pm-on-accent);
+      background: var(--pm-accent);
+      border-radius: 10px;
+      display: block;
+      width: 100px;
+      height: 52px;
+      text-align: center;
+      font-family: 'Montserrat', sans-serif;
+      font-weight: 600;
+      color: var(--pm-on-accent);
+      text-decoration: none;
+      line-height: 1.2;
+      position: absolute;
+      margin: auto;
+      top: 0;
+      bottom: 0;
+      right: 20px;
+      font-size: 10px;
+    }
+
+    .git:hover {
+      background: var(--pm-accent-hover);
+    }
+
+    .git:hover:active {
+      background: var(--pm-accent-active);
+    }
+
+    .git.gitFork {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .gitMark {
+      flex: none;
+      width: 24px;
+      height: 24px;
+      background-color: var(--pm-on-accent);
+      -webkit-mask: url('pm/icons/github.svg') center / contain no-repeat;
+      mask: url('pm/icons/github.svg') center / contain no-repeat;
+      pointer-events: none;
+    }
+
+    @media only screen and (min-width: 768px) {
+      .git {
+        font-size: 16px;
+        width: 200px;
+        height: 52px;
+      }
+    }
+
+    /* Exact PowerMouse full-page game card */
+    .listing {
+      margin-top: 15px;
+      position: relative;
+      display: block;
+      width: calc(100% - 11px);
+      height: calc(100vh - 125px);
+      border: 1px solid var(--pm-border);
+      border-radius: 5px;
+      background: #29A8FA;
+      overflow: hidden;
+      cursor: none;
+      user-select: none;
+    }
+
+    .listing *, .listing *::before, .listing *::after {
+      cursor: none !important;
+    }
+
+    #popcCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      outline: none;
+    }
+
+    /* =======================================================================
+     * 1:1 Poptropica Initial Screen ("Pick A Character")
+     * ======================================================================= */
+    #popTitleScreen {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(180deg, #29A8FA 0%, #63C9FE 52%, #A5E8FF 100%);
+      overflow: hidden;
+      padding: 28px 20px 18px;
+    }
+
+    .pop-sky-decor {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .pop-login-corner {
+      position: absolute;
+      top: 14px;
+      right: 22px;
+      z-index: 5;
+      text-align: right;
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      color: #0F4A9C;
+      line-height: 1.25;
+    }
+
+    .pop-login-corner-q {
+      font-size: 14px;
+      font-weight: 700;
+      color: #0F4A9C;
+    }
+
+    .pop-login-link {
       appearance: none;
       border: 0;
       padding: 0;
       background: transparent;
-      color: var(--pp-accent);
-      font: 600 0.85rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
-      cursor: pointer;
-      transition: opacity 180ms ease;
+      color: #0F4A9C;
+      font: 800 16px/1.2 'BillyBold', 'Montserrat', sans-serif;
+      text-decoration: underline;
+      text-underline-offset: 2px;
     }
 
-    .splash.is-fading {
-      opacity: 0;
+    .pop-login-link:hover {
+      color: #08306B;
     }
 
-    .head-actions {
+    .pop-card-wrap {
+      position: relative;
+      z-index: 2;
+      width: min(92%, 980px);
+      height: min(70%, 490px);
+      min-height: 330px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      margin-top: 14px;
+    }
+
+    /* Curved purple/periwinkle ribbon centered on top of card */
+    .pop-ribbon-wrap {
+      position: absolute;
+      top: -36px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 6;
+      width: min(460px, 84%);
+      height: 76px;
+      pointer-events: none;
+    }
+
+    .pop-ribbon-svg {
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+      filter: drop-shadow(0 5px 6px rgba(18, 35, 92, 0.28));
+    }
+
+    /* Pale ice-blue rounded main card */
+    .pop-pick-card {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 24px;
+      background: #F2F9FF;
+      box-shadow: 0 12px 28px rgba(11, 74, 146, 0.22), inset 0 0 0 3px rgba(255, 255, 255, 0.9);
       display: flex;
       align-items: center;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-
-    .scene-select {
-      height: 32px;
-      padding: 0 10px;
-      border: 1px solid var(--pp-border);
-      border-radius: 4px;
-      background: var(--pp-raised);
-      color: var(--pp-text);
-      font: 600 0.82rem ui-monospace, SFMono-Regular, Menlo, monospace;
-      cursor: pointer;
-    }
-
-    .scene-select:hover {
-      background: var(--pp-hover);
-    }
-
-    .status-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      height: 32px;
-      padding: 0 10px;
-      border: 1px solid #555555;
-      border-radius: 4px;
-      background: rgba(15, 18, 26, 0.92);
-      color: #d4e8ff;
-      font: 600 0.76rem ui-monospace, SFMono-Regular, Menlo, monospace;
-      cursor: pointer;
-    }
-
-    .status-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--pp-warn);
-      box-shadow: 0 0 6px var(--pp-warn);
-    }
-
-    .status-pill.is-ok .status-dot {
-      background: var(--pp-ok);
-      box-shadow: 0 0 6px var(--pp-ok);
-    }
-
-    .status-pill.is-err .status-dot {
-      background: var(--pp-err);
-      box-shadow: 0 0 6px var(--pp-err);
-    }
-
-    .git-link {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      height: 32px;
-      padding: 0 11px;
-      border: 1px solid var(--pp-border);
-      border-radius: 4px;
-      background: var(--pp-raised);
-      color: var(--pp-text);
-      font: 600 0.82rem system-ui, -apple-system, sans-serif;
-      text-decoration: none;
-    }
-
-    .git-link:hover {
-      background: var(--pp-hover);
-      border-color: var(--pp-link);
-    }
-
-    .git-mark {
-      width: 15px;
-      height: 15px;
-      fill: currentColor;
-    }
-
-    .game-card {
-      position: relative;
-      flex: 1 1 auto;
-      min-height: 0;
-      border: 1px solid var(--pp-border);
-      border-radius: 5px;
-      background: var(--pp-card);
+      justify-content: center;
+      padding: 36px 76px 52px;
       overflow: hidden;
     }
 
-    #popcCanvas {
-      display: block;
+    .pop-arrow-btn {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 5;
+      width: 56px;
+      height: 72px;
+      border: 0;
+      padding: 0;
+      background: transparent;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 110ms ease;
+    }
+
+    .pop-arrow-btn:hover {
+      transform: translateY(-50%) scale(1.08);
+    }
+
+    .pop-arrow-btn:active {
+      transform: translateY(-50%) scale(0.95);
+    }
+
+    .pop-arrow-left {
+      left: 16px;
+    }
+
+    .pop-arrow-right {
+      right: 16px;
+    }
+
+    .pop-char-stage {
+      position: relative;
       width: 100%;
       height: 100%;
-      cursor: crosshair;
+      display: flex;
+      align-items: center;
+      justify-content: space-around;
+      gap: 12px;
+    }
+
+    .pop-char-slot {
+      position: relative;
+      flex: 1 1 0;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      border: 0;
+      background: transparent;
+      padding: 0;
+      transition: transform 140ms ease, opacity 140ms ease;
+    }
+
+    .pop-char-slot.is-side {
+      opacity: 0.78;
+      transform: scale(0.84);
+    }
+
+    .pop-char-slot.is-side:hover {
+      opacity: 0.96;
+      transform: scale(0.9);
+    }
+
+    .pop-char-slot.is-center {
+      opacity: 1;
+      transform: scale(1.05);
+      z-index: 3;
+    }
+
+    .pop-starburst {
+      position: absolute;
+      width: 240px;
+      height: 240px;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -54%);
+      pointer-events: none;
+      z-index: 0;
+      animation: popSlowSpin 28s linear infinite;
+    }
+
+    @keyframes popSlowSpin {
+      from { transform: translate(-50%, -54%) rotate(0deg); }
+      to   { transform: translate(-50%, -54%) rotate(360deg); }
+    }
+
+    .pop-char-svg {
+      position: relative;
+      z-index: 2;
+      width: 150px;
+      height: 210px;
+      filter: drop-shadow(0 6px 4px rgba(16, 48, 88, 0.14));
+    }
+
+    .pop-char-shadow {
+      position: relative;
+      z-index: 1;
+      width: 112px;
+      height: 22px;
+      margin-top: -16px;
+      border-radius: 50%;
+      background: rgba(145, 168, 194, 0.42);
+    }
+
+    .pop-char-name {
+      position: absolute;
+      bottom: 44px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 4;
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 14px;
+      font-weight: 700;
+      color: #2B62A8;
+      letter-spacing: 0.03em;
+      pointer-events: none;
+    }
+
+    /* Large glossy lime-green PLAY NOW pill overlapping bottom border */
+    .pop-play-btn {
+      position: absolute;
+      bottom: -32px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 7;
+      min-width: 274px;
+      height: 66px;
+      padding: 0 42px;
+      border-radius: 999px;
+      border: 5px solid #FFFFFF;
+      background: linear-gradient(180deg, #9CE232 0%, #8AD022 48%, #67B314 100%);
+      box-shadow: 0 8px 18px rgba(10, 62, 118, 0.32), inset 0 4px 0 rgba(255, 255, 255, 0.45);
+      color: #FFFFFF;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 32px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      text-shadow: 0 2px 0 rgba(34, 88, 6, 0.65);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 110ms ease, filter 110ms ease;
+    }
+
+    .pop-play-btn::before {
+      content: '';
+      position: absolute;
+      top: 4px;
+      left: 16px;
+      right: 16px;
+      height: 40%;
+      border-radius: 999px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.04));
+      pointer-events: none;
+    }
+
+    .pop-play-btn:hover {
+      transform: translateX(-50%) scale(1.04);
+      filter: brightness(1.05);
+    }
+
+    .pop-play-btn:active {
+      transform: translateX(-50%) scale(0.97);
+    }
+
+    .pop-privacy-link {
+      position: absolute;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 5;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: #1B7BD8;
+      text-decoration: none;
+      text-shadow: 0 1px 0 rgba(255, 255, 255, 0.7);
+    }
+
+    .pop-privacy-link:hover {
+      color: #0F4A9C;
+      text-decoration: underline;
+    }
+
+    /* =======================================================================
+     * Login Modal, Loading Overlay, and In-Game Poptropica HUD
+     * ======================================================================= */
+    .pop-modal-backdrop {
+      position: absolute;
+      inset: 0;
+      z-index: 30;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(8, 36, 78, 0.52);
+      backdrop-filter: blur(2px);
+    }
+
+    .pop-modal-card {
+      width: min(400px, 90%);
+      background: #F2F9FF;
+      border: 4px solid #1C8CF8;
+      border-radius: 22px;
+      box-shadow: 0 16px 36px rgba(6, 30, 68, 0.45);
+      padding: 24px 26px 22px;
+      color: #0F4A9C;
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+    }
+
+    .pop-modal-title {
+      margin: 0 0 14px;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 26px;
+      color: #0F4A9C;
+      text-align: center;
+    }
+
+    .pop-field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-bottom: 12px;
+    }
+
+    .pop-field label {
+      font-size: 13px;
+      font-weight: 700;
+      color: #1B5AA6;
+    }
+
+    .pop-field input {
+      height: 40px;
+      padding: 0 12px;
+      border: 2px solid #8CC6F7;
+      border-radius: 10px;
+      background: #FFFFFF;
+      color: #0F2B52;
+      font: 600 15px 'Montserrat', sans-serif;
       outline: none;
     }
 
-    .toast {
-      position: absolute;
-      top: 12px;
-      right: 12px;
-      max-width: 360px;
-      padding: 8px 12px;
-      border: 1px solid var(--pp-accent);
-      border-radius: 5px;
-      background: rgba(0, 0, 0, 0.88);
-      color: var(--pp-accent);
-      font: 600 0.78rem ui-monospace, SFMono-Regular, Menlo, monospace;
-      opacity: 0;
-      pointer-events: none;
-      transform: translateY(-6px);
-      transition: opacity 180ms ease, transform 180ms ease;
+    .pop-field input:focus {
+      border-color: #1C8CF8;
     }
 
-    .toast.is-visible {
-      opacity: 1;
-      transform: translateY(0);
+    .pop-login-err {
+      min-height: 18px;
+      margin: 2px 0 10px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #C81E1E;
+      text-align: center;
     }
+
+    .pop-modal-actions {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      margin-top: 8px;
+    }
+
+    .pop-btn-blue {
+      height: 42px;
+      padding: 0 22px;
+      border-radius: 999px;
+      border: 3px solid #FFFFFF;
+      background: linear-gradient(180deg, #32A2FF 0%, #1C8CF8 50%, #0A62D0 100%);
+      box-shadow: 0 4px 10px rgba(8, 52, 118, 0.28);
+      color: #FFFFFF;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 18px;
+      letter-spacing: 0.04em;
+    }
+
+    .pop-btn-green {
+      height: 42px;
+      padding: 0 24px;
+      border-radius: 999px;
+      border: 3px solid #FFFFFF;
+      background: linear-gradient(180deg, #9CE232 0%, #8AD022 50%, #67B314 100%);
+      box-shadow: 0 4px 10px rgba(10, 62, 118, 0.28);
+      color: #FFFFFF;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 18px;
+      letter-spacing: 0.04em;
+    }
+
+    #popLoadingOverlay {
+      position: absolute;
+      inset: 0;
+      z-index: 25;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background: linear-gradient(180deg, #29A8FA 0%, #A5E8FF 100%);
+    }
+
+    .pop-spinner {
+      width: 66px;
+      height: 66px;
+      animation: popSpin 0.9s linear infinite;
+    }
+
+    @keyframes popSpin {
+      from { transform: rotate(0deg); }
+      to   { transform: rotate(360deg); }
+    }
+
+    #popLoadingLabel {
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 24px;
+      color: #FFFFFF;
+      text-shadow: 0 2px 0 #0F4A9C;
+    }
+
+    /* Authentic Poptropica top-right corner HUD */
+    #popWorldHud {
+      position: absolute;
+      top: 12px;
+      left: 14px;
+      right: 14px;
+      z-index: 15;
+      display: none;
+      align-items: flex-start;
+      justify-content: space-between;
+      pointer-events: none;
+    }
+
+    .pop-hud-loc {
+      pointer-events: auto;
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 2.5px solid #FFFFFF;
+      background: rgba(15, 74, 156, 0.84);
+      color: #FFFFFF;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 15px;
+      letter-spacing: 0.04em;
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.24);
+    }
+
+    .pop-hud-buttons {
+      pointer-events: auto;
+      display: flex;
+      gap: 10px;
+    }
+
+    .pop-hud-btn {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      border: 3px solid #FFFFFF;
+      background: linear-gradient(180deg, #32A2FF 0%, #1C8CF8 55%, #0A62D0 100%);
+      box-shadow: 0 4px 10px rgba(8, 42, 98, 0.38);
+      color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      transition: transform 100ms ease;
+    }
+
+    .pop-hud-btn:hover {
+      transform: scale(1.08);
+    }
+
+    .pop-island-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .pop-island-btn {
+      height: 38px;
+      border-radius: 10px;
+      border: 2px solid #1C8CF8;
+      background: #FFFFFF;
+      color: #0F4A9C;
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .pop-island-btn:hover {
+      background: #DDF0FF;
+    }
+
+    /* =======================================================================
+     * Custom Poptropica Cursor (arrow / cartoon hand / blue spinner / target)
+     * ======================================================================= */
+    #popCursor {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 40px;
+      height: 40px;
+      pointer-events: none;
+      z-index: 9999;
+      display: none;
+      transform: translate(-100px, -100px);
+    }
+
+    #popCursor svg {
+      display: none;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+
+    #popCursor[data-mode="0"] .cur-arrow   { display: block; }
+    #popCursor[data-mode="1"] .cur-hand    { display: block; }
+    #popCursor[data-mode="2"] .cur-loading { display: block; animation: popSpin 0.85s linear infinite; }
+    #popCursor[data-mode="3"] .cur-target  { display: block; }
   </style>
 </head>
 <body>
   <div class="wrapper">
     <header class="head">
-      <div class="head-brand">
-        <h1><a href="/popc/">PoppyTroppy C/WASM Client</a></h1>
-        <button id="popcSplash" class="splash" type="button" title="Click for next splash">
-          C11 + WebAssembly, zero Flash
-        </button>
-      </div>
-      <div class="head-actions">
-        <select id="sceneSelect" class="scene-select" aria-label="Island and scene selector">
-          <option value="hub/homeHub">hub / homeHub</option>
-          <option value="carrot/mainStreet">carrot / mainStreet</option>
-          <option value="myth/mainStreet">myth / mainStreet</option>
-          <option value="time/mainStreet">time / mainStreet</option>
-          <option value="fairytale/mainStreet">fairytale / mainStreet</option>
-          <option value="goofball/mainStreet">goofball / mainStreet</option>
-          <option value="prison/mainStreet">prison / mainStreet</option>
-          <option value="jadeScarab/mainStreet">jadeScarab / mainStreet</option>
-        </select>
-
-        <button id="liveStatusPill" class="status-pill" type="button" title="Click to re-check /pop/api/healthz and SFS2X BlueBox">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span id="liveStatusText">API: checking | SFS2X: checking</span>
-        </button>
-
-        <a class="git-link" href="https://github.com/Fracital/PoppyTroppy" target="_blank" rel="noopener noreferrer">
-          <svg class="git-mark" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z" />
-          </svg>
-          <span>Fork us on GitHub</span>
-        </a>
-      </div>
+      <h1><a class="noStyle" href="./">PoppyTroppy</a></h1>
+      <a class="git gitFork" draggable="false" href="https://github.com/Fracital/PoppyTroppy" target="_blank" rel="noopener noreferrer">
+        <span class="gitMark" aria-hidden="true"></span>
+        <span>Fork us on GitHub</span>
+      </a>
     </header>
 
-    <main class="game-card">
+    <main id="popGameCard" class="listing">
       <canvas id="popcCanvas" tabindex="0"></canvas>
-      <div id="popcToast" class="toast" role="status" aria-live="polite"></div>
+
+      <!-- 1:1 Poptropica Initial Screen ("Pick A Character") driven by C -->
+      <section id="popTitleScreen" aria-label="Pick A Character">
+        <svg class="pop-sky-decor" viewBox="0 0 1200 700" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <!-- Subtle star sparkles top-left -->
+          <g fill="#FFFFFF" opacity="0.88">
+            <path d="M72 48 L76 60 L88 64 L76 68 L72 80 L68 68 L56 64 L68 60 Z" />
+            <path d="M122 30 L124.5 37.5 L132 40 L124.5 42.5 L122 50 L119.5 42.5 L112 40 L119.5 37.5 Z" opacity="0.72" />
+            <path d="M44 96 L46 102 L52 104 L46 106 L44 112 L42 106 L36 104 L42 102 Z" opacity="0.65" />
+          </g>
+          <!-- Soft-shaded puffy white-blue cloud (upper-left) -->
+          <g opacity="0.92">
+            <ellipse cx="220" cy="112" rx="108" ry="38" fill="#D8F3FF" />
+            <circle cx="170" cy="96" r="40" fill="#FFFFFF" />
+            <circle cx="224" cy="84" r="50" fill="#FFFFFF" />
+            <circle cx="276" cy="98" r="36" fill="#FFFFFF" />
+            <ellipse cx="222" cy="112" rx="92" ry="24" fill="#FFFFFF" />
+          </g>
+          <!-- Soft-shaded puffy white-blue cloud (upper-right) -->
+          <g opacity="0.9">
+            <ellipse cx="972" cy="108" rx="116" ry="36" fill="#D8F3FF" />
+            <circle cx="918" cy="94" r="38" fill="#FFFFFF" />
+            <circle cx="974" cy="80" r="52" fill="#FFFFFF" />
+            <circle cx="1032" cy="96" r="38" fill="#FFFFFF" />
+            <ellipse cx="976" cy="108" rx="98" ry="22" fill="#FFFFFF" />
+          </g>
+        </svg>
+
+        <div class="pop-login-corner">
+          <div class="pop-login-corner-q">Already have an account?</div>
+          <button id="popOpenLoginBtn" class="pop-login-link" type="button" data-pop-event="2" data-pop-clickable="1">Log In</button>
+        </div>
+
+        <div class="pop-card-wrap">
+          <!-- Curved purple/periwinkle ribbon -->
+          <div class="pop-ribbon-wrap">
+            <svg class="pop-ribbon-svg" viewBox="0 0 460 80" aria-label="Pick A Character">
+              <!-- Darker folded ribbon tails -->
+              <path d="M18 26 L68 20 L68 62 L18 68 L34 47 Z" fill="#4D54B5" stroke="#3B4194" stroke-width="3.5" stroke-linejoin="round" />
+              <path d="M442 26 L392 20 L392 62 L442 68 L426 47 Z" fill="#4D54B5" stroke="#3B4194" stroke-width="3.5" stroke-linejoin="round" />
+              <!-- Folded shadow triangles -->
+              <polygon points="54,54 78,62 78,44" fill="#323780" />
+              <polygon points="406,54 382,62 382,44" fill="#323780" />
+              <!-- Main curved purple/periwinkle banner -->
+              <path d="M56 18 Q230 2 404 18 L404 60 Q230 44 56 60 Z" fill="#6D74E2" stroke="#3B4194" stroke-width="4" stroke-linejoin="round" />
+              <text x="230" y="42" text-anchor="middle" fill="#FFFFFF" font-family="'CreativeBlock BB','BillyBold',sans-serif" font-size="30" font-weight="700" letter-spacing="0.5">Pick A Character</text>
+            </svg>
+          </div>
+
+          <div class="pop-pick-card">
+            <button id="popCharPrevBtn" class="pop-arrow-btn pop-arrow-left" type="button" aria-label="Previous character" data-pop-event="5" data-pop-clickable="1">
+              <svg viewBox="0 0 56 72" width="52" height="66" aria-hidden="true">
+                <defs>
+                  <linearGradient id="popArrowGradL" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#3AA6FF" />
+                    <stop offset="45%" stop-color="#1C8CF8" />
+                    <stop offset="100%" stop-color="#0A62D0" />
+                  </linearGradient>
+                </defs>
+                <path d="M48 8 L10 36 L48 64 Q52 66 52 60 L52 12 Q52 6 48 8 Z" fill="url(#popArrowGradL)" stroke="#08418E" stroke-width="4" stroke-linejoin="round" />
+                <path d="M46 15 L20 34 L46 36 Z" fill="rgba(255,255,255,0.34)" />
+              </svg>
+            </button>
+
+            <div id="popCharStage" class="pop-char-stage"></div>
+            <div id="popCharNameLabel" class="pop-char-name">Blue Comet</div>
+
+            <button id="popCharNextBtn" class="pop-arrow-btn pop-arrow-right" type="button" aria-label="Next character" data-pop-event="6" data-pop-clickable="1">
+              <svg viewBox="0 0 56 72" width="52" height="66" aria-hidden="true">
+                <defs>
+                  <linearGradient id="popArrowGradR" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#3AA6FF" />
+                    <stop offset="45%" stop-color="#1C8CF8" />
+                    <stop offset="100%" stop-color="#0A62D0" />
+                  </linearGradient>
+                </defs>
+                <path d="M8 8 L46 36 L8 64 Q4 66 4 60 L4 12 Q4 6 8 8 Z" fill="url(#popArrowGradR)" stroke="#08418E" stroke-width="4" stroke-linejoin="round" />
+                <path d="M10 15 L36 34 L10 36 Z" fill="rgba(255,255,255,0.34)" />
+              </svg>
+            </button>
+          </div>
+
+          <button id="popPlayNowBtn" class="pop-play-btn" type="button" data-pop-event="1" data-pop-clickable="1">PLAY NOW</button>
+        </div>
+
+        <a id="popPrivacyLink" class="pop-privacy-link" href="/pop/pages/privacy.html" target="_blank" rel="noopener noreferrer" data-pop-clickable="1">PRIVACY POLICY</a>
+      </section>
+
+      <!-- Returning Player Login Modal (driven by C) -->
+      <div id="popLoginModal" class="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Log In">
+        <div class="pop-modal-card">
+          <h2 class="pop-modal-title">Returning Player</h2>
+          <div class="pop-field">
+            <label for="popLoginUser">Username</label>
+            <input id="popLoginUser" type="text" autocomplete="username" placeholder="Enter username" />
+          </div>
+          <div class="pop-field">
+            <label for="popLoginPass">Password</label>
+            <input id="popLoginPass" type="password" autocomplete="current-password" placeholder="Enter password" />
+          </div>
+          <div id="popLoginErr" class="pop-login-err"></div>
+          <div class="pop-modal-actions">
+            <button id="popLoginSubmitBtn" class="pop-btn-green" type="button" data-pop-event="4" data-pop-clickable="1">LOG IN</button>
+            <button id="popLoginCancelBtn" class="pop-btn-blue" type="button" data-pop-event="3" data-pop-clickable="1">BACK</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Loading Overlay (driven by C) -->
+      <div id="popLoadingOverlay" role="status" aria-live="polite">
+        <svg class="pop-spinner" viewBox="0 0 64 64" aria-hidden="true">
+          <circle cx="32" cy="32" r="28" fill="#1C8CF8" stroke="#FFFFFF" stroke-width="4" />
+          <path d="M20 26 A14 14 0 0 1 44 22 L47 17 L48 28 L37 26 L41 24 A10 10 0 0 0 24 27 Z" fill="#FFFFFF" />
+          <path d="M44 38 A14 14 0 0 1 20 42 L17 47 L16 36 L27 38 L23 40 A10 10 0 0 0 40 37 Z" fill="#FFFFFF" />
+        </svg>
+        <div id="popLoadingLabel">Loading Island...</div>
+      </div>
+
+      <!-- In-Game Top-Right Poptropica HUD (driven by C) -->
+      <div id="popWorldHud">
+        <div id="popHudLocation" class="pop-hud-loc">hub / homeHub</div>
+        <div class="pop-hud-buttons">
+          <button class="pop-hud-btn" type="button" title="Map" aria-label="Map" data-pop-event="10" data-pop-clickable="1">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21 3 6" />
+              <line x1="9" y1="3" x2="9" y2="18" />
+              <line x1="15" y1="6" x2="15" y2="21" />
+            </svg>
+          </button>
+          <button class="pop-hud-btn" type="button" title="Backpack" aria-label="Backpack" data-pop-event="11" data-pop-clickable="1">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 9a6 6 0 0 1 12 0v10a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V9Z" />
+              <path d="M9 5a3 3 0 0 1 6 0" />
+              <rect x="9" y="13" width="6" height="4" rx="1" />
+            </svg>
+          </button>
+          <button class="pop-hud-btn" type="button" title="Menu" aria-label="Menu" data-pop-event="12" data-pop-clickable="1">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+              <line x1="5" y1="7" x2="19" y2="7" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+              <line x1="5" y1="17" x2="19" y2="17" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Map Modal -->
+      <div id="popMapModal" class="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Island Map">
+        <div class="pop-modal-card">
+          <h2 class="pop-modal-title">Island Map</h2>
+          <div class="pop-island-grid">
+            <button class="pop-island-btn" type="button" data-pop-event="20" data-pop-clickable="1">Home Island</button>
+            <button class="pop-island-btn" type="button" data-pop-event="21" data-pop-clickable="1">24 Carrot</button>
+            <button class="pop-island-btn" type="button" data-pop-event="22" data-pop-clickable="1">Mythology</button>
+            <button class="pop-island-btn" type="button" data-pop-event="23" data-pop-clickable="1">Time Tangled</button>
+            <button class="pop-island-btn" type="button" data-pop-event="24" data-pop-clickable="1">Fairytale</button>
+            <button class="pop-island-btn" type="button" data-pop-event="25" data-pop-clickable="1">Goofball</button>
+            <button class="pop-island-btn" type="button" data-pop-event="26" data-pop-clickable="1">Prison</button>
+            <button class="pop-island-btn" type="button" data-pop-event="27" data-pop-clickable="1">Jade Scarab</button>
+          </div>
+          <div class="pop-modal-actions">
+            <button class="pop-btn-blue" type="button" data-pop-event="13" data-pop-clickable="1">CLOSE</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Backpack Modal -->
+      <div id="popBackpackModal" class="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Backpack">
+        <div class="pop-modal-card">
+          <h2 class="pop-modal-title">Backpack</h2>
+          <p style="text-align:center;margin:0 0 16px;font-size:14px;">Explore islands and collect quest items along the way.</p>
+          <div class="pop-modal-actions">
+            <button class="pop-btn-blue" type="button" data-pop-event="13" data-pop-clickable="1">CLOSE</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Menu Modal -->
+      <div id="popMenuModal" class="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Menu">
+        <div class="pop-modal-card">
+          <h2 class="pop-modal-title">Menu</h2>
+          <p style="text-align:center;margin:0 0 16px;font-size:15px;">Player: <strong id="popMenuPlayerName">Blue Comet</strong></p>
+          <div class="pop-modal-actions">
+            <button class="pop-btn-blue" type="button" data-pop-event="30" data-pop-clickable="1">TITLE SCREEN</button>
+            <button class="pop-btn-green" type="button" data-pop-event="13" data-pop-clickable="1">RESUME</button>
+          </div>
+        </div>
+      </div>
     </main>
+  </div>
+
+  <!-- Authentic Poptropica Custom Cursor -->
+  <div id="popCursor" data-mode="0" aria-hidden="true">
+    <!-- 0: Default white diagonal arrow with #1B75E8 outline -->
+    <svg class="cur-arrow" viewBox="0 0 36 36">
+      <path d="M4 3 L4 30 L11.5 23 L17 33 L21.5 30.8 L16 20.8 L26 20.8 Z" fill="#FFFFFF" stroke="#1B75E8" stroke-width="2.6" stroke-linejoin="round" />
+    </svg>
+    <!-- 1: Hover cartoon pointing hand with #1B75E8 outline and blue wrist cuff -->
+    <svg class="cur-hand" viewBox="0 0 36 36">
+      <path d="M12 18 L12 6 C12 4 15.5 4 15.5 6 L15.5 14 C16.5 12.5 19.5 12.5 19.5 14.5 C20.8 13.2 23.5 13.4 23.5 15.6 C24.8 14.6 27 15.4 27 17.6 L27 23 C27 27.5 23.5 30 19 30 L14 30 C11 30 8.5 27.2 7.2 24.4 L5.4 20.5 C4.5 18.6 7.4 17 9.2 18.6 L12 21 Z" fill="#FFFFFF" stroke="#1B75E8" stroke-width="2.4" stroke-linejoin="round" />
+      <rect x="11.5" y="28" width="13" height="5.5" rx="2.5" fill="#1C8CF8" stroke="#08418E" stroke-width="2" />
+    </svg>
+    <!-- 2: Loading circular bright blue spinner with two white curved arrows -->
+    <svg class="cur-loading" viewBox="0 0 36 36">
+      <circle cx="18" cy="18" r="15" fill="#1C8CF8" stroke="#FFFFFF" stroke-width="2.5" />
+      <path d="M11 15 A8 8 0 0 1 25 12.5 L26.8 9.5 L27.4 16 L21.2 15 L23.2 13.8 A5.6 5.6 0 0 0 13.4 15.6 Z" fill="#FFFFFF" />
+      <path d="M25 21 A8 8 0 0 1 11 23.5 L9.2 26.5 L8.6 20 L14.8 21 L12.8 22.2 A5.6 5.6 0 0 0 22.6 20.4 Z" fill="#FFFFFF" />
+    </svg>
+    <!-- 3: World click/move target ring -->
+    <svg class="cur-target" viewBox="0 0 36 36">
+      <circle cx="18" cy="18" r="12" fill="rgba(255,255,255,0.22)" stroke="#1B75E8" stroke-width="3" />
+      <circle cx="18" cy="18" r="4" fill="#FFFFFF" stroke="#1B75E8" stroke-width="2" />
+    </svg>
   </div>
 
   <script src="popc.js"></script>
@@ -274,173 +913,296 @@
     (function () {
       'use strict';
 
-      var splashes = [
-        'C11 + WebAssembly, zero Flash',
-        '60 Hz fixed-step sim, uncapped FPS',
-        'Arena-backed XML parser in WASM',
-        'Real Poptropica .bundle.xml scenes',
-        'Live SFS2X BlueBox WebSocket backend',
-        'Compiled with Emscripten, 0 warnings'
-      ];
-      var splashEl = document.getElementById('popcSplash');
-      var splashIdx = Math.floor(Math.random() * splashes.length);
-      var fadeTimer = null;
+      /* Auto-detect asset & API base for both pages.eli.gift and fracital.github.io */
+      var isGhPages = (window.location.hostname === 'fracital.github.io');
+      var cfg = isGhPages
+        ? {
+            assetBase: 'https://fracital.github.io/Poptropica/',
+            apiBase: 'https://pages.eli.gift/pop/api',
+            wsUrl: 'wss://pages.eli.gift/pop/BlueBox/websocket',
+            privacyUrl: 'https://pages.eli.gift/pop/pages/privacy.html'
+          }
+        : {
+            assetBase: '/pop/',
+            apiBase: '/pop/api',
+            wsUrl: (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host + '/pop/BlueBox/websocket',
+            privacyUrl: '/pop/pages/privacy.html'
+          };
 
-      function setSplash(idx) {
-        if (!splashEl) return;
-        splashEl.classList.add('is-fading');
-        if (fadeTimer) window.clearTimeout(fadeTimer);
-        fadeTimer = window.setTimeout(function () {
-          splashEl.textContent = splashes[idx];
-          splashEl.classList.remove('is-fading');
-        }, 160);
+      function applyConfig() {
+        var base = cfg.assetBase.replace(/\/?$/, '/');
+        cfg.assetBase = base;
+        var style = document.createElement('style');
+        style.textContent =
+          "@font-face{font-family:'CreativeBlock BB';font-style:normal;font-weight:700;font-display:swap;src:url('" + base + "fonts/CreativeBlockBB.woff') format('woff');}" +
+          "@font-face{font-family:'BillyBold';font-style:normal;font-weight:700;font-display:swap;src:url('" + base + "fonts/BillyBold.woff') format('woff');}";
+        document.head.appendChild(style);
+        var priv = document.getElementById('popPrivacyLink');
+        if (priv && cfg.privacyUrl) priv.href = cfg.privacyUrl;
       }
 
-      if (splashEl) {
-        splashEl.textContent = splashes[splashIdx];
-        splashEl.addEventListener('click', function () {
-          splashIdx = (splashIdx + 1) % splashes.length;
-          setSplash(splashIdx);
+      /* Optional ./pop-config.json override */
+      var configReady = fetch('./pop-config.json', { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (j) {
+          if (j && typeof j === 'object') {
+            if (j.assetBase) cfg.assetBase = j.assetBase;
+            if (j.apiBase) cfg.apiBase = j.apiBase;
+            if (j.wsUrl) cfg.wsUrl = j.wsUrl;
+          }
+        })
+        .catch(function () {})
+        .then(applyConfig);
+
+      /* Minimal RFC 1321 MD5 for /pop/api/login.php pass_hash */
+      function md5Hex(str) {
+        function rotl(x, c) { return (x << c) | (x >>> (32 - c)); }
+        function add(a, b) { return (a + b) >>> 0; }
+        var bytes = new TextEncoder().encode(str);
+        var bitLen = bytes.length * 8;
+        var padLen = ((bytes.length + 8) % 64 === 0) ? 0 : (64 - ((bytes.length + 8) % 64));
+        var buf = new Uint8Array(bytes.length + 1 + padLen + 8);
+        buf.set(bytes, 0);
+        buf[bytes.length] = 0x80;
+        var dv = new DataView(buf.buffer);
+        dv.setUint32(buf.length - 8, bitLen >>> 0, true);
+        dv.setUint32(buf.length - 4, Math.floor(bitLen / 4294967296) >>> 0, true);
+
+        var s = [
+          7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,
+          5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,
+          4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,
+          6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21
+        ];
+        var K = new Uint32Array(64);
+        for (var i = 0; i < 64; i++) K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296) >>> 0;
+
+        var a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+        for (var off = 0; off < buf.length; off += 64) {
+          var M = new Uint32Array(16);
+          for (var j = 0; j < 16; j++) M[j] = dv.getUint32(off + j * 4, true);
+          var A = a0, B = b0, C = c0, D = d0;
+          for (var k = 0; k < 64; k++) {
+            var F, g;
+            if (k < 16)      { F = (B & C) | ((~B) & D); g = k; }
+            else if (k < 32) { F = (D & B) | ((~D) & C); g = (5 * k + 1) % 16; }
+            else if (k < 48) { F = B ^ C ^ D;            g = (3 * k + 5) % 16; }
+            else             { F = C ^ (B | (~D));       g = (7 * k) % 16; }
+            F = add(add(F, A), add(K[k], M[g]));
+            A = D; D = C; C = B;
+            B = add(B, rotl(F, s[k]));
+          }
+          a0 = add(a0, A); b0 = add(b0, B); c0 = add(c0, C); d0 = add(d0, D);
+        }
+        var out = '';
+        [a0, b0, c0, d0].forEach(function (v) {
+          for (var b = 0; b < 4; b++) out += ((v >>> (b * 8)) & 255).toString(16).padStart(2, '0');
         });
+        return out;
       }
 
-      var toastEl = document.getElementById('popcToast');
-      var toastTimer = null;
-      function showToast(msg) {
-        if (!toastEl) return;
-        toastEl.textContent = msg;
-        toastEl.classList.add('is-visible');
-        if (toastTimer) window.clearTimeout(toastTimer);
-        toastTimer = window.setTimeout(function () {
-          toastEl.classList.remove('is-visible');
-        }, 3200);
-      }
-
-      /* Build a minimal SFS2X binary Handshake packet (c=0, a=0, p={api:"1.7.15", cl:"Poppytroppy-WASM"}). */
-      function buildSfsHandshakePacket() {
-        var bytes = [];
-        function putU8(v) { bytes.push(v & 0xff); }
-        function putU16(v) { bytes.push((v >> 8) & 0xff, v & 0xff); }
-        function putStr(s) {
-          putU16(s.length);
-          for (var i = 0; i < s.length; i++) putU8(s.charCodeAt(i));
+      /* Native browser DecompressionStream helpers for ZIP and Zlib (GAFC) */
+      async function inflateBytes(bytes, format) {
+        var ds = new DecompressionStream(format);
+        var writer = ds.writable.getWriter();
+        writer.write(bytes);
+        writer.close();
+        var chunks = [];
+        var reader = ds.readable.getReader();
+        var total = 0;
+        while (true) {
+          var r = await reader.read();
+          if (r.done) break;
+          chunks.push(r.value);
+          total += r.value.length;
         }
-
-        /* Inner SFSObject p: 2 entries ("api", "cl"). */
-        var body = [];
-        function bU8(v) { body.push(v & 0xff); }
-        function bU16(v) { body.push((v >> 8) & 0xff, v & 0xff); }
-        function bStr(s) {
-          bU16(s.length);
-          for (var i = 0; i < s.length; i++) bU8(s.charCodeAt(i));
+        var out = new Uint8Array(total);
+        var pos = 0;
+        for (var i = 0; i < chunks.length; i++) {
+          out.set(chunks[i], pos);
+          pos += chunks[i].length;
         }
-
-        /* Root SFSObject (0x12), 3 entries: c (byte 0), a (short 0), p (object). */
-        bU8(0x12);
-        bU16(3);
-        bStr('c'); bU8(0x02); bU8(0x00);
-        bStr('a'); bU8(0x03); bU16(0x0000);
-        bStr('p'); bU8(0x12); bU16(2);
-        bStr('api'); bU8(0x08); bStr('1.7.15');
-        bStr('cl');  bU8(0x08); bStr('Poppytroppy-WASM');
-
-        /* SFS2X frame header: 0x80 (binary, uncompressed, 2-byte length) + payload length. */
-        putU8(0x80);
-        putU16(body.length);
-        for (var j = 0; j < body.length; j++) putU8(body[j]);
-        return new Uint8Array(bytes);
+        return out;
       }
 
-      var statusPill = document.getElementById('liveStatusPill');
-      var statusText = document.getElementById('liveStatusText');
-      var apiState = 'checking';
-      var wsState = 'checking';
-
-      function renderLiveStatus() {
-        if (!statusPill || !statusText) return;
-        statusText.textContent = 'API: ' + apiState + ' | SFS2X: ' + wsState;
-        statusPill.classList.remove('is-ok', 'is-err');
-        if (apiState === 'OK' && wsState === 'HANDSHAKE OK') {
-          statusPill.classList.add('is-ok');
-        } else if (apiState === 'ERR' && wsState === 'ERR') {
-          statusPill.classList.add('is-err');
+      async function unzipBundle(arrayBuffer) {
+        var bytes = new Uint8Array(arrayBuffer);
+        var dv = new DataView(arrayBuffer);
+        /* Locate End of Central Directory (0x06054b50) */
+        var eocd = -1;
+        for (var i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
+          if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
         }
+        if (eocd < 0) throw new Error('Invalid ZIP bundle');
+        var cdCount = dv.getUint16(eocd + 10, true);
+        var cdOff = dv.getUint32(eocd + 16, true);
+        var td = new TextDecoder();
+        var files = {};
+        var pos = cdOff;
+        for (var e = 0; e < cdCount; e++) {
+          if (dv.getUint32(pos, true) !== 0x02014b50) break;
+          var method = dv.getUint16(pos + 10, true);
+          var compSize = dv.getUint32(pos + 20, true);
+          var nameLen = dv.getUint16(pos + 28, true);
+          var extraLen = dv.getUint16(pos + 30, true);
+          var cmtLen = dv.getUint16(pos + 32, true);
+          var lfhOff = dv.getUint32(pos + 42, true);
+          var name = td.decode(bytes.subarray(pos + 46, pos + 46 + nameLen));
+          pos += 46 + nameLen + extraLen + cmtLen;
+
+          var lNameLen = dv.getUint16(lfhOff + 26, true);
+          var lExtraLen = dv.getUint16(lfhOff + 28, true);
+          var dataStart = lfhOff + 30 + lNameLen + lExtraLen;
+          var raw = bytes.subarray(dataStart, dataStart + compSize);
+          if (method === 0) {
+            files[name] = raw;
+          } else if (method === 8) {
+            files[name] = await inflateBytes(raw, 'deflate-raw');
+          }
+        }
+        return files;
       }
 
-      function probeBackend() {
-        apiState = 'checking';
-        wsState = 'checking';
-        renderLiveStatus();
+      /* Character presets mirrored from C for the 3-slot Pick A Character card */
+      var CHAR_PRESETS = [
+        { name: 'Blue Comet',   skin: '#FAD7B0', hair: '#3B2314', shirt: '#2493E0', pants: '#1F2D45' },
+        { name: 'Sunny Hopper', skin: '#F3C598', hair: '#E6A832', shirt: '#67B314', pants: '#2D3748' },
+        { name: 'Violet Spark', skin: '#D99B6C', hair: '#1E1B2E', shirt: '#7C4DFF', pants: '#1E293B' },
+        { name: 'Coral Dash',   skin: '#FDE0C6', hair: '#B83B1E', shirt: '#F05252', pants: '#283548' },
+        { name: 'Mint Breeze',  skin: '#8D5524', hair: '#181512', shirt: '#14B8A6', pants: '#1F2937' },
+        { name: 'Gold Pilot',   skin: '#EAC096', hair: '#5A3825', shirt: '#F59E0B', pants: '#2B3648' }
+      ];
 
-        fetch('/pop/api/healthz', { cache: 'no-store' })
-          .then(function (res) {
-            apiState = res.ok ? 'OK' : ('HTTP ' + res.status);
-            renderLiveStatus();
-          })
-          .catch(function () {
-            apiState = 'ERR';
-            renderLiveStatus();
-          });
+      function buildStarburstSvg() {
+        var pts = [];
+        for (var i = 0; i < 48; i++) {
+          var ang = (i * Math.PI) / 24;
+          var r = (i % 2 === 0) ? 116 : 86;
+          pts.push((120 + Math.cos(ang) * r).toFixed(1) + ',' + (120 + Math.sin(ang) * r).toFixed(1));
+        }
+        return '<svg class="pop-starburst" viewBox="0 0 240 240" aria-hidden="true">' +
+               '<polygon points="' + pts.join(' ') + '" fill="#FFFFFF" opacity="0.92" /></svg>';
+      }
 
+      function buildCharacterSvg(p) {
+        return '<svg class="pop-char-svg" viewBox="0 0 150 210" aria-hidden="true">' +
+          '<g stroke="#101828" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">' +
+          '<line x1="64" y1="146" x2="58" y2="190" stroke="' + p.pants + '" stroke-width="11" />' +
+          '<line x1="86" y1="146" x2="92" y2="190" stroke="' + p.pants + '" stroke-width="11" />' +
+          '<ellipse cx="54" cy="192" rx="11" ry="6" fill="#233044" />' +
+          '<ellipse cx="96" cy="192" rx="11" ry="6" fill="#233044" />' +
+          '<line x1="54" y1="112" x2="36" y2="144" stroke="' + p.skin + '" stroke-width="9" />' +
+          '<line x1="96" y1="112" x2="114" y2="144" stroke="' + p.skin + '" stroke-width="9" />' +
+          '<rect x="52" y="100" width="46" height="52" rx="16" fill="' + p.shirt + '" />' +
+          '<circle cx="75" cy="64" r="34" fill="' + p.skin + '" />' +
+          '<path d="M41 58 C42 26, 108 24, 109 58 C100 42, 86 38, 72 42 C58 45, 48 48, 41 58 Z" fill="' + p.hair + '" />' +
+          '<ellipse cx="64" cy="64" rx="6.5" ry="8.5" fill="#FFFFFF" stroke="#101828" stroke-width="2" />' +
+          '<ellipse cx="86" cy="64" rx="6.5" ry="8.5" fill="#FFFFFF" stroke="#101828" stroke-width="2" />' +
+          '<circle cx="66" cy="64" r="3.2" fill="#101828" stroke="none" />' +
+          '<circle cx="88" cy="64" r="3.2" fill="#101828" stroke="none" />' +
+          '<path d="M64 78 Q75 88 86 78" fill="none" stroke="#101828" stroke-width="2.6" />' +
+          '</g></svg>';
+      }
+
+      var charStage = document.getElementById('popCharStage');
+      window.popcRenderCharSlots = function (centerIdx) {
+        if (!charStage) return;
+        var leftIdx = (centerIdx + CHAR_PRESETS.length - 1) % CHAR_PRESETS.length;
+        var rightIdx = (centerIdx + 1) % CHAR_PRESETS.length;
+        var slots = [
+          { idx: leftIdx,   cls: 'is-side',   ev: 7 },
+          { idx: centerIdx, cls: 'is-center', ev: 8 },
+          { idx: rightIdx,  cls: 'is-side',   ev: 9 }
+        ];
+        charStage.innerHTML = slots.map(function (s) {
+          var p = CHAR_PRESETS[s.idx];
+          return '<button type="button" class="pop-char-slot ' + s.cls + '" data-pop-event="' + s.ev + '" data-pop-clickable="1" aria-label="' + p.name + '">' +
+            (s.cls === 'is-center' ? buildStarburstSvg() : '') +
+            buildCharacterSvg(p) +
+            '<div class="pop-char-shadow"></div>' +
+            '</button>';
+        }).join('');
+      };
+
+      /* Custom Poptropica Cursor + hover audio */
+      var gameCard = document.getElementById('popGameCard');
+      var cursorEl = document.getElementById('popCursor');
+      var cCursorMode = 0;
+      var hoverClickable = false;
+      var audioUnlocked = false;
+      var hoverSfx = null;
+
+      function updateCursorVisual() {
+        if (!cursorEl) return;
+        var mode = (cCursorMode === 2) ? 2 : (hoverClickable ? 1 : cCursorMode);
+        cursorEl.setAttribute('data-mode', String(mode));
+      }
+
+      window.popcSetCursor = function (mode) {
+        cCursorMode = mode | 0;
+        updateCursorVisual();
+      };
+
+      function playHoverSfx() {
+        if (!audioUnlocked) return;
         try {
-          var proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-          var wsUrl = proto + '//' + window.location.host + '/pop/BlueBox/websocket';
-          var ws = new WebSocket(wsUrl);
-          ws.binaryType = 'arraybuffer';
-          var settled = false;
-          var timer = window.setTimeout(function () {
-            if (!settled) {
-              settled = true;
-              wsState = 'TIMEOUT';
-              renderLiveStatus();
-              try { ws.close(); } catch (_) {}
-            }
-          }, 4000);
-
-          ws.onopen = function () {
-            ws.send(buildSfsHandshakePacket());
-          };
-          ws.onmessage = function (ev) {
-            if (settled) return;
-            settled = true;
-            window.clearTimeout(timer);
-            var bytes = new Uint8Array(ev.data);
-            var ascii = '';
-            for (var i = 0; i < bytes.length; i++) {
-              ascii += (bytes[i] >= 32 && bytes[i] < 127) ? String.fromCharCode(bytes[i]) : '.';
-            }
-            wsState = ascii.indexOf('tk') !== -1 ? 'HANDSHAKE OK' : 'BINARY OK';
-            renderLiveStatus();
-            try { ws.close(); } catch (_) {}
-          };
-          ws.onerror = function () {
-            if (settled) return;
-            settled = true;
-            window.clearTimeout(timer);
-            wsState = 'ERR';
-            renderLiveStatus();
-          };
-        } catch (_) {
-          wsState = 'ERR';
-          renderLiveStatus();
-        }
+          if (!hoverSfx) hoverSfx = new Audio(cfg.assetBase + 'resources/sound/effects/ui_roll_over.mp3');
+          hoverSfx.currentTime = 0;
+          hoverSfx.play().catch(function () {});
+        } catch (_) {}
       }
 
-      if (statusPill) {
-        statusPill.addEventListener('click', probeBackend);
-      }
-      probeBackend();
+      if (gameCard && cursorEl) {
+        gameCard.addEventListener('pointerenter', function () {
+          cursorEl.style.display = 'block';
+        });
+        gameCard.addEventListener('pointerleave', function () {
+          cursorEl.style.display = 'none';
+          hoverClickable = false;
+        });
+        gameCard.addEventListener('pointermove', function (e) {
+          cursorEl.style.display = 'block';
+          var mode = Number(cursorEl.getAttribute('data-mode') || '0');
+          var ox = (mode === 2 || mode === 3) ? -18 : (mode === 1 ? -12 : -4);
+          var oy = (mode === 2 || mode === 3) ? -18 : -4;
+          cursorEl.style.transform = 'translate(' + (e.clientX + ox) + 'px,' + (e.clientY + oy) + 'px)';
 
+          var isClick = !!(e.target && e.target.closest && e.target.closest('[data-pop-clickable="1"]'));
+          if (isClick !== hoverClickable) {
+            hoverClickable = isClick;
+            if (hoverClickable) playHoverSfx();
+            updateCursorVisual();
+          }
+        });
+        gameCard.addEventListener('pointerdown', function () {
+          audioUnlocked = true;
+        }, { passive: true });
+      }
+
+      /* WASM Bridge */
       var canvas = document.getElementById('popcCanvas');
-      var sceneSelect = document.getElementById('sceneSelect');
       var mod = null;
       var cInit = null;
       var cResize = null;
       var cLoadBundle = null;
+      var cLoadGafLayer = null;
+      var cSceneReady = null;
+      var cUiEvent = null;
+      var cLoginResult = null;
       var cFrame = null;
       var cKey = null;
       var cPointer = null;
       var lastTs = 0;
+
+      var LAYER_SLOTS = {
+        'backdrop.gaf': 0,
+        'clouds.gaf': 1,
+        'background.gaf': 2,
+        'interactive.gaf': 3,
+        'interactive2.gaf': 4,
+        'interactive3.gaf': 5,
+        'foreground.gaf': 6
+      };
 
       function syncCanvasSize() {
         if (!canvas) return;
@@ -450,77 +1212,117 @@
         if (canvas.width !== w || canvas.height !== h) {
           canvas.width = w;
           canvas.height = h;
-          if (cResize) {
-            cResize(w, h);
-          }
+          if (cResize) cResize(w, h);
         }
       }
 
-      function ensureDropdownOption(value) {
-        if (!sceneSelect) return;
-        for (var i = 0; i < sceneSelect.options.length; i++) {
-          if (sceneSelect.options[i].value === value) {
-            sceneSelect.value = value;
-            return;
-          }
+      async function decodePng(pngBytes) {
+        var blob = new Blob([pngBytes], { type: 'image/png' });
+        if (typeof createImageBitmap === 'function') {
+          return createImageBitmap(blob);
         }
-        var opt = document.createElement('option');
-        opt.value = value;
-        opt.textContent = value.replace('/', ' / ');
-        sceneSelect.appendChild(opt);
-        sceneSelect.value = value;
-      }
-
-      function loadScene(island, sceneName) {
-        if (!mod || !cLoadBundle) return;
-        var key = island + '/' + sceneName;
-        var url = '/pop/resources/data/scenes/' + encodeURIComponent(island) + '/' + encodeURIComponent(sceneName) + '.bundle.xml';
-        showToast('Loading ' + key + '...');
-
-        fetch(url)
-          .then(function (res) {
-            if (!res.ok) {
-              throw new Error('HTTP ' + res.status + ' for ' + key);
-            }
-            return res.arrayBuffer();
-          })
-          .then(function (buf) {
-            var bytes = new Uint8Array(buf);
-            var ptr = mod._malloc(bytes.length);
-            mod.HEAPU8.set(bytes, ptr);
-            var ok = cLoadBundle(island, sceneName, ptr, bytes.length);
-            mod._free(ptr);
-            if (!ok) {
-              showToast('Failed to parse ' + key + '.bundle.xml');
-            } else {
-              ensureDropdownOption(key);
-              showToast('Loaded ' + key + ' (' + (bytes.length / 1024).toFixed(1) + ' KB XML)');
-            }
-          })
-          .catch(function (err) {
-            showToast('Could not load ' + key + ': ' + err.message);
-          });
-      }
-
-      window.popcRequestScene = function (island, sceneName) {
-        loadScene(island, sceneName);
-      };
-
-      if (sceneSelect) {
-        sceneSelect.addEventListener('change', function () {
-          var parts = sceneSelect.value.split('/');
-          if (parts.length === 2) {
-            loadScene(parts[0], parts[1]);
-          }
-          canvas.focus();
+        return new Promise(function (resolve, reject) {
+          var img = new Image();
+          var url = URL.createObjectURL(blob);
+          img.onload = function () { URL.revokeObjectURL(url); resolve(img); };
+          img.onerror = function (err) { URL.revokeObjectURL(url); reject(err); };
+          img.src = url;
         });
       }
 
-      window.addEventListener('keydown', function (e) {
-        if (document.activeElement === sceneSelect) return;
-        if ([32, 37, 38, 39, 40].indexOf(e.keyCode) !== -1) {
-          e.preventDefault();
+      window.popcRequestScene = async function (island, sceneName) {
+        if (!mod || !cLoadBundle) return;
+        var xmlUrl = cfg.assetBase + 'resources/data/scenes/' + encodeURIComponent(island) + '/' + encodeURIComponent(sceneName) + '.bundle.xml';
+        var zipUrl = cfg.assetBase + 'resources/assets/scenes/' + encodeURIComponent(island) + '/' + encodeURIComponent(sceneName) + '/bundle.zip';
+
+        try {
+          var xmlRes = await fetch(xmlUrl);
+          if (!xmlRes.ok) throw new Error('XML HTTP ' + xmlRes.status);
+          var xmlBytes = new Uint8Array(await xmlRes.arrayBuffer());
+          var xmlPtr = mod._malloc(xmlBytes.length);
+          mod.HEAPU8.set(xmlBytes, xmlPtr);
+          var ok = cLoadBundle(island, sceneName, xmlPtr, xmlBytes.length);
+          mod._free(xmlPtr);
+          if (!ok) throw new Error('XML parse failed');
+
+          window.__popcAtlas = null;
+          var zipRes = await fetch(zipUrl);
+          if (zipRes.ok) {
+            var entries = await unzipBundle(await zipRes.arrayBuffer());
+            var keys = Object.keys(entries);
+            for (var i = 0; i < keys.length; i++) {
+              var k = keys[i];
+              var baseName = k.slice(k.lastIndexOf('/') + 1);
+              if (baseName === 'bundle.png') {
+                window.__popcAtlas = await decodePng(entries[k]);
+              } else if (Object.prototype.hasOwnProperty.call(LAYER_SLOTS, baseName)) {
+                var raw = entries[k];
+                if (raw.length > 10) {
+                  var isCompressed = (raw[0] === 0x43 && raw[1] === 0x41 && raw[2] === 0x47 && raw[3] === 0x00);
+                  var payload = isCompressed ? await inflateBytes(raw.subarray(10), 'deflate') : raw.subarray(10);
+                  var gPtr = mod._malloc(payload.length);
+                  mod.HEAPU8.set(payload, gPtr);
+                  cLoadGafLayer(LAYER_SLOTS[baseName], gPtr, payload.length);
+                  mod._free(gPtr);
+                }
+              }
+            }
+          }
+          cSceneReady();
+          canvas.focus();
+        } catch (err) {
+          console.error('[popc] scene load error:', err);
+          cSceneReady();
         }
+      };
+
+      window.popcSubmitLogin = async function (username, password) {
+        if (!cLoginResult) return;
+        try {
+          var body = 'login=' + encodeURIComponent(username) + '&pass_hash=' + encodeURIComponent(md5Hex(password));
+          var res = await fetch(cfg.apiBase + '/login.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: body
+          });
+          var text = await res.text();
+          var params = new URLSearchParams(text);
+          if (res.ok && params.get('answer') === 'ok') {
+            var isl = params.get('island') || 'hub';
+            var room = params.get('last_room') || 'homeHub';
+            if (room.indexOf('.') !== -1) {
+              var parts = room.split('.');
+              if (parts.length >= 4 && parts[0] === 'game' && parts[1] === 'scenes') {
+                isl = parts[2];
+                room = parts[3];
+              }
+            }
+            cLoginResult(1, username, isl, room, '');
+          } else {
+            cLoginResult(0, '', '', '', params.get('message') || 'Invalid username or password.');
+          }
+        } catch (err) {
+          cLoginResult(0, '', '', '', 'Login request failed: ' + err.message);
+        }
+      };
+
+      /* Delegate all HTML UI button clicks to C popc_ui_event(event_id) */
+      gameCard.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('[data-pop-event]') : null;
+        if (btn && cUiEvent) {
+          var evId = parseInt(btn.getAttribute('data-pop-event'), 10);
+          if (!isNaN(evId)) cUiEvent(evId);
+        }
+      });
+
+      document.getElementById('popLoginPass').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && cUiEvent) cUiEvent(4);
+      });
+
+      window.addEventListener('keydown', function (e) {
+        var tag = document.activeElement ? document.activeElement.tagName : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        if ([32, 37, 38, 39, 40].indexOf(e.keyCode) !== -1) e.preventDefault();
         if (cKey) cKey(e.keyCode, 1);
       });
 
@@ -553,29 +1355,28 @@
         if (lastTs === 0) lastTs = ts;
         var dt = (ts - lastTs) / 1000.0;
         lastTs = ts;
-        if (cFrame) {
-          cFrame(dt);
-        }
+        if (cFrame) cFrame(dt);
         window.requestAnimationFrame(rafLoop);
       }
 
-      PoppyTroppyWasm().then(function (instance) {
-        mod = instance;
+      Promise.all([configReady, PoppyTroppyWasm()]).then(function (results) {
+        mod = results[1];
         cInit = mod.cwrap('popc_init', 'number', ['number', 'number']);
         cResize = mod.cwrap('popc_resize', null, ['number', 'number']);
         cLoadBundle = mod.cwrap('popc_load_bundle', 'number', ['string', 'string', 'number', 'number']);
+        cLoadGafLayer = mod.cwrap('popc_load_gaf_layer', 'number', ['number', 'number', 'number']);
+        cSceneReady = mod.cwrap('popc_scene_ready', null, []);
+        cUiEvent = mod.cwrap('popc_ui_event', null, ['number']);
+        cLoginResult = mod.cwrap('popc_login_result', null, ['number', 'string', 'string', 'string', 'string']);
         cFrame = mod.cwrap('popc_frame', null, ['number']);
         cKey = mod.cwrap('popc_key', null, ['number', 'number']);
         cPointer = mod.cwrap('popc_pointer', null, ['number', 'number', 'number']);
 
         syncCanvasSize();
         cInit(canvas.width, canvas.height);
-
-        var initial = (sceneSelect ? sceneSelect.value : 'hub/homeHub').split('/');
-        loadScene(initial[0], initial[1]);
         window.requestAnimationFrame(rafLoop);
       }).catch(function (err) {
-        showToast('WASM init error: ' + err.message);
+        console.error('[popc] WASM init failed:', err);
       });
     })();
   </script>

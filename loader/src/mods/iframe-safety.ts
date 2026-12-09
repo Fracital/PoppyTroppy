@@ -32,8 +32,9 @@ export const iframeSafetyMod: PopMod = {
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isEditableTarget(e.target)) return;
+      if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) return;
       const code = e.keyCode || e.which;
+      if (code === 8) return;
       if (code === 9) {
         e.preventDefault();
         return;

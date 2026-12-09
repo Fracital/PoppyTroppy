@@ -8,7 +8,7 @@ let resizeScheduled = false;
 function getStageContainer(): HTMLElement | null {
   return (
     document.getElementById('middle') ||
-    document.querySelector<HTMLElement>('.game-card')
+    document.querySelector<HTMLElement>('.listing')
   );
 }
 

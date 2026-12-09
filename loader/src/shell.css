@@ -1,278 +1,156 @@
-:root {
-  --pp-page: #000000;
-  --pp-card: #000000;
-  --pp-text: #ffffff;
-  --pp-muted: #9a9a9a;
-  --pp-border: #b6b6b6;
-  --pp-link: #4ca9fb;
-  --pp-link-hover: #438fd3;
-  --pp-link-active: #255d8f;
-  --pp-link-bright: #71cffe;
-  --pp-focus: #4ca9fb;
-  --pp-status: #9ad1f5;
-  --pp-hover: #161616;
-  --pp-raised: #1f1f1f;
-  --pp-raised-ring: #4a4a4a;
-  --pp-accent: #e8ed58;
-  --pp-accent-hover: #fbff96;
-  --pp-accent-active: #c1c55d;
-  --pp-on-accent: #000000;
+/* Visual style adapted from Powermouse (Titanium Network, GPL-3.0). */
+@font-face {
+  font-family: 'Montserrat';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('pm/montserrat-latin-400-normal.woff2') format('woff2');
 }
 
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
+:focus,
+:focus-visible {
+  outline: none;
+}
+
+::-moz-focus-inner {
+  border: 0;
+}
+
+:focus-visible {
+  outline: 2px solid #4ca9fb;
+  outline-offset: 2px;
 }
 
 html,
 body {
-  margin: 0;
-  padding: 0;
-  width: 100%;
   height: 100%;
-  background-color: var(--pp-page);
-  background-image: radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 0);
-  background-size: 16px 16px;
-  color: var(--pp-text);
-  font-family: 'Montserrat', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  font-weight: 500;
 }
 
-body.game-page {
+body {
+  box-sizing: border-box;
+  background: #000 url('pm/noise.png');
+  color: white;
+  font-family: 'Montserrat', sans-serif;
+  font-weight: 500;
+  margin: 0;
+  padding: 8px 0;
   overflow: hidden;
 }
 
-body.doc-page {
-  overflow-y: auto;
+body:has(.doc-listing) {
   height: auto;
-  min-height: 100%;
+  overflow: auto;
 }
 
-:focus-visible {
-  outline: 2px solid var(--pp-focus);
-  outline-offset: 2px;
+.wrapper {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 96%;
+  height: 100%;
+  margin: auto;
+  box-sizing: border-box;
+}
+
+body:has(.doc-listing) .wrapper {
+  display: block;
+  height: auto;
 }
 
 .noStyle {
   color: inherit;
-  text-decoration: none;
+  text-decoration: inherit;
 }
 
 .ns {
+  -webkit-touch-callout: none;
   -webkit-user-select: none;
+  -khtml-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
   user-select: none;
+  user-drag: none;
   -webkit-user-drag: none;
 }
 
-.wrapper {
-  width: 96%;
-  margin: 0 auto;
-  padding: 10px 0 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-body.game-page .wrapper {
-  height: 100vh;
-  height: 100dvh;
-}
-
-body.doc-page .wrapper {
-  min-height: 100vh;
-  min-height: 100dvh;
-  padding: 14px 0 24px;
-  gap: 14px;
-}
-
-/* Header card (powerMouse container/card style) */
 .head {
-  flex: 0 0 auto;
   position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 60px;
-  padding: 6px 14px;
-  border: 1px solid var(--pp-border);
+  display: table;
+  flex: none;
+  width: calc(100% - 11px);
+  height: 60px;
+  border: 1px solid #b6b6b6;
   border-radius: 5px;
-  background: repeating-linear-gradient(
-    -45deg,
-    #000000 0px,
-    #000000 4px,
-    #0c0c0c 4px,
-    #0c0c0c 8px
-  );
-  color: var(--pp-text);
+  background: #000 url('pm/header-background.png');
+  color: white;
+  padding: 5px;
 }
 
-.head-brand {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  min-width: 0;
-}
-
-.head h1 {
-  margin: 0;
-  font-size: 1.55rem;
-  font-weight: 700;
-  line-height: 1.15;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-}
-
-.head h1 a:hover {
-  color: var(--pp-link-bright);
-}
-
-.splash {
-  appearance: none;
-  border: 1px solid var(--pp-raised-ring);
-  background: var(--pp-raised);
-  color: var(--pp-status);
-  border-radius: 4px;
-  padding: 3px 9px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.3;
-  cursor: pointer;
-  transition: opacity 0.22s ease, border-color 0.15s ease, color 0.15s ease;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.splash:hover {
-  border-color: var(--pp-accent);
-  color: var(--pp-accent);
-}
-
-.splash.is-fading {
-  opacity: 0;
-}
-
-.head-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
-}
-
-.status-pill {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border: 1px solid var(--pp-raised-ring);
-  border-radius: 999px;
-  background: var(--pp-raised);
-  color: var(--pp-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
-}
-
-.status-pill:hover {
-  background: var(--pp-hover);
-  border-color: var(--pp-border);
-  color: var(--pp-text);
-}
-
-.status-pill[aria-pressed='true'] {
-  border-color: var(--pp-accent);
-  color: var(--pp-accent);
-}
-
-.status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #7ed38a;
-  flex-shrink: 0;
-}
-
-.back-link {
-  display: inline-flex;
-  align-items: center;
-  padding: 6px 12px;
-  border: 1px solid var(--pp-raised-ring);
-  border-radius: 5px;
-  background: var(--pp-raised);
-  color: var(--pp-text);
-  font-size: 12px;
-  font-weight: 600;
-  text-decoration: none;
-  white-space: nowrap;
-  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
-}
-
-.back-link:hover {
-  background: var(--pp-hover);
-  border-color: var(--pp-link);
-  color: var(--pp-link-bright);
-}
-
-/* GitHub button matching powerMouse .git.gitFork */
-.git-link {
-  text-decoration: none;
-  display: inline-flex;
+.head > h1 {
+  vertical-align: middle;
+  display: block;
 }
 
 .git {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  height: 44px;
-  padding: 0 13px;
-  border: 2px solid var(--pp-on-accent);
+  border: 2px solid black;
+  background: #e8ed58;
   border-radius: 10px;
-  background: var(--pp-accent);
-  color: var(--pp-on-accent);
-  font-family: 'Montserrat', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1.15;
-  white-space: nowrap;
-  transition: background-color 0.15s ease;
+  display: block;
+  width: 100px;
+  height: 65px;
+  text-align: center;
+  font-family: 'Montserrat', sans-serif;
+  font-weight: 600;
+  color: black;
+  user-drag: none;
+  -webkit-user-drag: none;
+  position: absolute;
+  margin: auto;
+  top: 0;
+  bottom: 0;
+  right: 20px;
+  font-size: 10px;
+  transition: ease-in-out 0.2s;
 }
 
 .git:hover {
-  background: var(--pp-accent-hover);
+  background: #fbff96;
 }
 
-.git:active {
-  background: var(--pp-accent-active);
+.git:hover:active {
+  background: #c1c55d;
 }
 
-.git-mark {
+.git.gitFork {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  line-height: 1.2;
+}
+
+.gitMark {
+  flex: none;
   width: 20px;
   height: 20px;
-  flex: none;
-  display: block;
-  fill: currentColor;
+  background-color: black;
+  mask: url('pm/icons/github.svg') center / contain no-repeat;
+  -webkit-mask: url('pm/icons/github.svg') center / contain no-repeat;
+  pointer-events: none;
 }
 
-/* Full-viewport game card */
-.game-card {
+.listing {
+  margin-top: 12px;
+  position: relative;
+  display: block;
   flex: 1 1 auto;
   min-height: 0;
-  position: relative;
-  width: 100%;
-  border: 1px solid var(--pp-border);
+  width: calc(100% - 11px);
+  border: 1px solid #b6b6b6;
   border-radius: 5px;
-  background: var(--pp-card);
+  background: #000;
+  padding: 5px;
   overflow: hidden;
 }
 
@@ -281,7 +159,7 @@ body.doc-page .wrapper {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #000000;
+  background: #000;
 }
 
 #haxeContent {
@@ -298,52 +176,16 @@ body.doc-page .wrapper {
   height: 100%;
 }
 
-/* Footer */
-.shell-footer {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  padding: 0 4px;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--pp-muted);
-}
-
-.footer-links {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.shell-footer a {
-  color: var(--pp-link);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.shell-footer a:hover {
-  color: var(--pp-link-hover);
-}
-
-.shell-footer a:active {
-  color: var(--pp-link-active);
-}
-
 /* Static info pages (privacy, terms, help) */
-.doc-card {
-  flex: 1 1 auto;
-  width: 100%;
-  border: 1px solid var(--pp-border);
-  border-radius: 5px;
-  background: var(--pp-card);
-  padding: 26px 30px;
+.listing.doc-listing {
+  height: auto;
+  min-height: calc(100vh - 140px);
+  overflow: visible;
 }
 
 .doc-content {
   max-width: 780px;
+  padding: 20px 24px;
   line-height: 1.65;
   font-size: 15px;
   color: #e6e6e6;
@@ -353,14 +195,14 @@ body.doc-page .wrapper {
   margin: 0 0 12px;
   font-size: 1.6rem;
   font-weight: 700;
-  color: var(--pp-text);
+  color: #fff;
 }
 
 .doc-content h3 {
   margin: 24px 0 8px;
   font-size: 1.1rem;
   font-weight: 700;
-  color: var(--pp-accent);
+  color: #e8ed58;
 }
 
 .doc-content p {
@@ -377,62 +219,27 @@ body.doc-page .wrapper {
 }
 
 .doc-content a {
-  color: var(--pp-link);
+  color: #4ca9fb;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
 .doc-content a:hover {
-  color: var(--pp-link-hover);
+  color: #438fd3;
 }
 
 .doc-content code {
   padding: 2px 6px;
-  border: 1px solid var(--pp-raised-ring);
+  border: 1px solid #4a4a4a;
   border-radius: 4px;
-  background: var(--pp-raised);
-  color: var(--pp-status);
+  background: #1f1f1f;
+  color: #9ad1f5;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.9em;
 }
 
 .doc-meta {
   font-size: 13px;
-  color: var(--pp-muted);
+  color: #9a9a9a;
   margin-bottom: 18px;
-}
-
-@media only screen and (max-width: 767px) {
-  .wrapper {
-    width: 98%;
-    padding: 6px 0 6px;
-    gap: 6px;
-  }
-
-  .head {
-    padding: 6px 10px;
-    min-height: 52px;
-  }
-
-  .head h1 {
-    font-size: 1.25rem;
-  }
-
-  .splash {
-    display: none;
-  }
-
-  .status-pill {
-    display: none;
-  }
-
-  .git {
-    height: 38px;
-    padding: 0 10px;
-    font-size: 10px;
-  }
-
-  .doc-card {
-    padding: 18px 16px;
-  }
 }

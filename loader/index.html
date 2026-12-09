@@ -5,6 +5,7 @@
   <meta name="title" content="PoppyTroppy" />
   <meta name="description" content="Play Poptropica on PoppyTroppy, a self-hosted preservation server." />
   <meta name="viewport" id="mvp" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#000000" />
   <meta name="pop-config" content="pop-config.json" />
   <meta name="pop-api-base" content="" />
   <meta name="pop-asset-base" content="" />
@@ -13,47 +14,18 @@
   <link rel="stylesheet" type="text/css" href="fonts.css" />
   <link rel="stylesheet" type="text/css" href="shell.css" />
 </head>
-<body class="game-page">
+<body>
   <div class="wrapper">
-    <header class="head">
-      <div class="head-brand">
-        <h1><a class="noStyle ns" href="/pop/">PoppyTroppy</a></h1>
-        <button
-          id="popSplash"
-          class="splash ns"
-          type="button"
-          title="Click for next splash"
-        >20 islands, 0 Flash plugins</button>
-      </div>
-      <div class="head-actions">
-        <button
-          id="popStatusPill"
-          class="status-pill ns"
-          type="button"
-          aria-pressed="false"
-          title="Click to toggle FPS overlay"
-        >
-          <span class="status-dot" aria-hidden="true"></span>
-          <span id="popStatusText">UNCAPPED | mods</span>
-        </button>
-        <a
-          class="git-link ns"
-          draggable="false"
-          href="https://github.com/Fracital/PoppyTroppy"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <div class="git gitFork">
-            <svg class="git-mark" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z" />
-            </svg>
-            <span>Fork us on GitHub</span>
-          </div>
-        </a>
-      </div>
-    </header>
+    <div class="head">
+      <h1><a class="noStyle ns" href="./">PoppyTroppy</a></h1>
+      <a class="noStyle" draggable="false" href="https://github.com/Fracital/PoppyTroppy" target="_blank" rel="noopener noreferrer">
+        <div class="ns git gitFork">
+          <span class="gitMark" aria-hidden="true"></span>Fork us on GitHub
+        </div>
+      </a>
+    </div>
 
-    <main class="game-card">
+    <div class="listing">
       <div id="middle">
         <div id="haxeContent"></div>
         <div id="videoOverlay" style="position:absolute; top:0px; left:0px; width:960px; height:540px; z-index:10; padding:0px; display:block; visibility:hidden;">
@@ -80,84 +52,9 @@
           </div>
         </div>
       </div>
-    </main>
-
-    <footer class="shell-footer">
-      <span>PoppyTroppy preservation server</span>
-      <nav class="footer-links" aria-label="Footer">
-        <a href="/pop/pages/privacy.html">Privacy</a>
-        <a href="/pop/pages/terms.html">Terms</a>
-        <a href="/pop/pages/help.html">Help</a>
-      </nav>
-    </footer>
+    </div>
   </div>
 
-  <script>
-    (function initShellUi() {
-      var splashes = [
-        '20 islands, 0 Flash plugins',
-        'Uncapped FPS, C11 backend',
-        'Saved from the plug',
-        'SQLite saves, zero paywalls',
-        'All costumes unlocked',
-        'HTML5 + WebGL, native refresh rate',
-        'Multiplayer rooms over BlueBox',
-        '100% self-hosted preservation',
-        'Zero trackers, zero ads',
-        'Long live Early Poptropica'
-      ];
-      var splashEl = document.getElementById('popSplash');
-      var splashIndex = Math.floor(Math.random() * splashes.length);
-      var fadeTimer = null;
-
-      function setSplash(index) {
-        if (!splashEl) return;
-        splashEl.classList.add('is-fading');
-        if (fadeTimer) window.clearTimeout(fadeTimer);
-        fadeTimer = window.setTimeout(function () {
-          splashEl.textContent = splashes[index];
-          splashEl.classList.remove('is-fading');
-        }, 200);
-      }
-
-      if (splashEl) {
-        splashEl.textContent = splashes[splashIndex];
-        splashEl.addEventListener('click', function () {
-          splashIndex = (splashIndex + 1) % splashes.length;
-          setSplash(splashIndex);
-        });
-        window.setInterval(function () {
-          splashIndex = (splashIndex + 1) % splashes.length;
-          setSplash(splashIndex);
-        }, 5500);
-      }
-
-      var pill = document.getElementById('popStatusPill');
-      var statusText = document.getElementById('popStatusText');
-      var overlayOn = false;
-
-      if (pill) {
-        pill.addEventListener('click', function () {
-          if (!window.PoppyMods || typeof window.PoppyMods.setFpsOverlay !== 'function') return;
-          overlayOn = !overlayOn;
-          window.PoppyMods.setFpsOverlay(overlayOn);
-          pill.setAttribute('aria-pressed', overlayOn ? 'true' : 'false');
-        });
-      }
-
-      window.setInterval(function () {
-        if (!statusText || !window.PoppyMods) return;
-        var mods = typeof window.PoppyMods.list === 'function' ? window.PoppyMods.list() : [];
-        var activeMods = 0;
-        for (var i = 0; i < mods.length; i++) {
-          if (mods[i].enabled) activeMods++;
-        }
-        var stats = typeof window.PoppyMods.getFpsStats === 'function' ? window.PoppyMods.getFpsStats() : null;
-        var fpsLabel = stats && stats.fps > 0 ? stats.fps + ' FPS' : (stats && stats.uncapped ? 'UNCAPPED' : '31 FPS');
-        statusText.textContent = fpsLabel + ' | ' + activeMods + ' mods';
-      }, 1000);
-    })();
-  </script>
   <script src="loader.js"></script>
 </body>
 </html>

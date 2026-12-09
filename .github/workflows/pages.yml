@@ -42,13 +42,23 @@ jobs:
 
       - name: Stage GitHub Pages site
         run: |
-          mkdir -p _site/popc
-          cp -a loader/dist/. _site/
+          mkdir -p _site/html5 _site/popc
+          # Root serves our clean-room C11/WASM client (popc) pulling assets from Fracital/Poptropica
+          cp -a client-c/wasm/dist/. _site/
           cp -a client-c/wasm/dist/. _site/popc/
+          # Legacy HTML5 loader lives at /html5/ (fetches Haxe runtime from pages.eli.gift/pop/)
+          cp -a loader/dist/. _site/html5/
+          cp -a loader/dist/pages _site/pages
           cat > _site/pop-config.json << 'EOF'
           {
             "api_base": "https://pages.eli.gift/pop/api",
-            "asset_base": "https://fracital.github.io/Poptropica/",
+            "asset_base": "https://fracital.github.io/Poptropica/"
+          }
+          EOF
+          cat > _site/html5/pop-config.json << 'EOF'
+          {
+            "api_base": "https://pages.eli.gift/pop/api",
+            "asset_base": "https://pages.eli.gift/pop/",
             "mods": {
               "network-rewrite": true,
               "uncapped-fps": true,

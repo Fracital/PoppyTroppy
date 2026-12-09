@@ -2,6 +2,7 @@ import { PopModRegistry, type PopModInfo, type PopRuntimeConfig } from './mod-ap
 import { audioResilienceMod } from './mods/audio-resilience';
 import { canvasPerfMod } from './mods/canvas-perf';
 import { iframeSafetyMod } from './mods/iframe-safety';
+import { loginUiMod } from './mods/login-ui';
 import { membershipUnlockMod } from './mods/membership-unlock';
 import { networkRewriteMod } from './mods/network-rewrite';
 import { getFpsStats, setFpsOverlay, uncappedFpsMod, type FpsStats } from './mods/uncapped-fps';
@@ -35,6 +36,7 @@ declare global {
   registry.register(iframeSafetyMod);
   registry.register(audioResilienceMod);
   registry.register(membershipUnlockMod);
+  registry.register(loginUiMod);
 
   const runtime: PopRuntimeConfig = window.__POP_CONFIG__ || {
     apiBase: '/pop/api',
