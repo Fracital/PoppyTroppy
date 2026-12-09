@@ -830,6 +830,11 @@
     }
 
     /* Real Comic Word Balloon Overlay */
+    @keyframes popBalloonPopIn {
+      from { transform: scale(0.85); opacity: 0.25; }
+      to   { transform: scale(1); opacity: 1; }
+    }
+
     #popWordBalloon {
       position: absolute;
       z-index: 16;
@@ -844,24 +849,17 @@
       position: relative;
       background: #FFFFFF;
       border: 3px solid #1F2A38;
-      border-radius: 20px;
+      border-radius: 18px;
       padding: 12px 16px;
       box-shadow: 0 6px 16px rgba(10, 28, 52, 0.28);
       color: #111827;
       font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
       font-size: 17px;
+      font-weight: 700;
       line-height: 1.25;
       text-align: center;
-    }
-
-    .pop-balloon-hint {
-      display: block;
-      margin-top: 6px;
-      font-family: 'BillyBold', 'Montserrat', sans-serif;
-      font-size: 10px;
-      color: #3B82F6;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
+      transform-origin: center bottom;
+      animation: popBalloonPopIn 110ms cubic-bezier(0.2, 0.85, 0.35, 1) both;
     }
 
     .pop-balloon-tail {
@@ -1306,7 +1304,7 @@
     </svg>
   </div>
 
-  <script src="popc.js?v=20261209c"></script>
+  <script src="popc.js?v=20261209d"></script>
   <script>
     (function () {
       'use strict';
@@ -1483,57 +1481,234 @@
        * ===================================================================== */
       var audioUnlocked = false;
       var soundMuted = false;
-      var hoverSfx = null;
-      var clickSfx = null;
       var bgMusic = null;
       var currentMusicRel = '';
+      var pendingMusicTrack = 'music/poptropica_menu_theme.mp3';
+      var musicGeneration = 0;
+      var musicFadeTimer = null;
+      var sfxCache = new Map();
+      var sceneMusicRequested = false;
+
+      var SCENE_MUSIC_FALLBACK = {
+        'hub/homeHub': 'music/Drive.mp3',
+        'carrot/mainStreet': 'music/24_Carrot_Main_Theme.mp3'
+      };
+
+      function normalizeSoundPath(relPath, defaultDir) {
+        var clean = String(relPath || '').replace(/^\/+/, '');
+        if (!clean) return '';
+        if (defaultDir && clean.indexOf('/') === -1) {
+          clean = defaultDir + '/' + clean;
+        }
+        return clean;
+      }
+
+      function swapAudioExt(relPath) {
+        if (/\.mp3$/i.test(relPath)) return relPath.replace(/\.mp3$/i, '.ogg');
+        if (/\.ogg$/i.test(relPath)) return relPath.replace(/\.ogg$/i, '.mp3');
+        return '';
+      }
+
+      function getMusicVolume(relPath) {
+        return (relPath && relPath.indexOf('poptropica_menu_theme') !== -1) ? 0.55 : 0.65;
+      }
+
+      function fadeOutAndStop(audioEl) {
+        if (!audioEl) return;
+        var startVol = audioEl.volume;
+        var step = 0;
+        var steps = 8;
+        var timer = setInterval(function () {
+          step++;
+          var nextVol = startVol * (1 - step / steps);
+          if (step >= steps || nextVol <= 0.01) {
+            clearInterval(timer);
+            try {
+              audioEl.pause();
+              audioEl.currentTime = 0;
+            } catch (_) {}
+          } else {
+            try { audioEl.volume = Math.max(0, nextVol); } catch (_) {}
+          }
+        }, 28);
+      }
+
+      function startMusicTrack(relPath, isFallback) {
+        var norm = normalizeSoundPath(relPath, 'music');
+        if (!norm) return;
+        var url = cfg.assetBase + 'resources/sound/' + norm;
+        var targetVol = getMusicVolume(norm);
+        var gen = ++musicGeneration;
+        if (musicFadeTimer) {
+          clearInterval(musicFadeTimer);
+          musicFadeTimer = null;
+        }
+        try {
+          var absUrl = new URL(url, window.location.href).href;
+          if (bgMusic && bgMusic.src === absUrl) {
+            bgMusic.loop = true;
+            bgMusic.volume = targetVol;
+            bgMusic.muted = soundMuted;
+            if (!soundMuted && bgMusic.paused) {
+              var rp = bgMusic.play();
+              if (rp && typeof rp.then === 'function') {
+                rp.then(function () {
+                  if (gen === musicGeneration) pendingMusicTrack = '';
+                }).catch(function () {
+                  if (gen === musicGeneration) {
+                    audioUnlocked = false;
+                    pendingMusicTrack = currentMusicRel || norm;
+                  }
+                });
+              }
+            } else if (!soundMuted) {
+              pendingMusicTrack = '';
+            }
+            return;
+          }
+
+          var prevMusic = bgMusic;
+          var a = new Audio(url);
+          a.loop = true;
+          a.preload = 'auto';
+          a.muted = soundMuted;
+          a.volume = (prevMusic && !prevMusic.paused && !soundMuted) ? 0.05 : targetVol;
+          bgMusic = a;
+
+          if (prevMusic) {
+            fadeOutAndStop(prevMusic);
+          }
+
+          if (!isFallback) {
+            a.addEventListener('error', function () {
+              if (gen !== musicGeneration) return;
+              var alt = swapAudioExt(norm);
+              if (alt) startMusicTrack(alt, true);
+            }, { once: true });
+          }
+
+          if (!soundMuted) {
+            var p = a.play();
+            if (p && typeof p.then === 'function') {
+              p.then(function () {
+                if (gen !== musicGeneration) return;
+                pendingMusicTrack = '';
+                if (a.volume < targetVol) {
+                  var fStep = 0;
+                  var fSteps = 8;
+                  musicFadeTimer = setInterval(function () {
+                    if (gen !== musicGeneration || bgMusic !== a) {
+                      clearInterval(musicFadeTimer);
+                      musicFadeTimer = null;
+                      return;
+                    }
+                    fStep++;
+                    var v = 0.05 + (targetVol - 0.05) * (fStep / fSteps);
+                    a.volume = Math.min(targetVol, v);
+                    if (fStep >= fSteps) {
+                      clearInterval(musicFadeTimer);
+                      musicFadeTimer = null;
+                    }
+                  }, 30);
+                }
+              }).catch(function (err) {
+                if (gen !== musicGeneration) return;
+                if (err && err.name === 'NotAllowedError') {
+                  audioUnlocked = false;
+                  pendingMusicTrack = currentMusicRel || norm;
+                } else if (!isFallback) {
+                  var alt = swapAudioExt(norm);
+                  if (alt) startMusicTrack(alt, true);
+                }
+              });
+            }
+          }
+        } catch (_) {}
+      }
 
       function unlockAudio() {
-        if (audioUnlocked) return;
+        if (audioUnlocked && !pendingMusicTrack) return;
         audioUnlocked = true;
-        if (currentMusicRel && !soundMuted) {
-          startMusicTrack(currentMusicRel);
+        var trackToStart = pendingMusicTrack || currentMusicRel;
+        if (trackToStart && !soundMuted) {
+          startMusicTrack(trackToStart, false);
         }
       }
 
+      window.addEventListener('pointerdown', unlockAudio, { capture: true, passive: true });
+      window.addEventListener('click', unlockAudio, { capture: true, passive: true });
+      window.addEventListener('keydown', unlockAudio, { capture: true, passive: true });
+
+      window.popcPlaySfx = function (sfxPath, volume) {
+        if (soundMuted) return;
+        var norm = normalizeSoundPath(sfxPath, 'effects');
+        if (!norm) return;
+        var vol = (typeof volume === 'number' && volume >= 0 && volume <= 1) ? volume : 0.65;
+
+        function playSfxUrl(rel, isFallback) {
+          var url = cfg.assetBase + 'resources/sound/' + rel;
+          try {
+            var cached = sfxCache.get(rel);
+            if (!cached) {
+              cached = new Audio(url);
+              cached.preload = 'auto';
+              if (!isFallback) {
+                cached.addEventListener('error', function () {
+                  sfxCache.delete(rel);
+                  var alt = swapAudioExt(rel);
+                  if (alt) playSfxUrl(alt, true);
+                }, { once: true });
+              }
+              if (sfxCache.size > 64) sfxCache.clear();
+              sfxCache.set(rel, cached);
+            }
+            var inst = cached.paused ? cached : cached.cloneNode(false);
+            inst.volume = vol;
+            inst.currentTime = 0;
+            var p = inst.play();
+            if (p && typeof p.catch === 'function') {
+              p.catch(function (err) {
+                if (!isFallback && err && err.name !== 'NotAllowedError') {
+                  var alt = swapAudioExt(rel);
+                  if (alt) playSfxUrl(alt, true);
+                }
+              });
+            }
+          } catch (_) {}
+        }
+
+        playSfxUrl(norm, false);
+      };
+
       function playHoverSfx() {
         if (!audioUnlocked || soundMuted) return;
-        try {
-          if (!hoverSfx) hoverSfx = new Audio(cfg.assetBase + 'resources/sound/effects/ui_roll_over.mp3');
-          hoverSfx.currentTime = 0;
-          hoverSfx.play().catch(function () {});
-        } catch (_) {}
+        window.popcPlaySfx('effects/ui_roll_over.mp3', 0.5);
       }
 
-      function playClickSfx() {
-        if (!audioUnlocked || soundMuted) return;
-        try {
-          if (!clickSfx) clickSfx = new Audio(cfg.assetBase + 'resources/sound/effects/ui_button_click.mp3');
-          clickSfx.currentTime = 0;
-          clickSfx.play().catch(function () {});
-        } catch (_) {}
-      }
-
-      function startMusicTrack(relPath) {
-        if (!relPath) return;
-        var url = cfg.assetBase + 'resources/sound/' + relPath.replace(/^\/+/, '');
-        try {
-          if (bgMusic && bgMusic.src === new URL(url, window.location.href).href) {
-            bgMusic.muted = soundMuted;
-            if (!soundMuted && bgMusic.paused) bgMusic.play().catch(function () {});
-            return;
-          }
-          if (bgMusic) {
-            bgMusic.pause();
-            bgMusic = null;
-          }
-          var a = new Audio(url);
-          a.loop = true;
-          a.volume = 0.55;
-          a.muted = soundMuted;
-          bgMusic = a;
-          if (!soundMuted) a.play().catch(function () {});
-        } catch (_) {}
+      function playClickSfxForEvent(evId) {
+        if (evId === 3 || evId === 13) {
+          window.popcPlaySfx('effects/ui_close_cancel.mp3', 0.65);
+          return;
+        }
+        if (evId === 12) {
+          var tray = document.getElementById('popHudMenuTray');
+          var isOpen = !!(tray && tray.classList.contains('is-open'));
+          window.popcPlaySfx(isOpen ? 'effects/ui_close_cancel.mp3' : 'effects/ui_open_bag.mp3', 0.65);
+          return;
+        }
+        if (evId === 10 || evId === 11 || evId === 14 || evId === 16) {
+          var modalMap = {
+            10: 'popMapModal',
+            11: 'popBackpackModal',
+            14: 'popQuestsModal',
+            16: 'popCostumizerModal'
+          };
+          var mEl = document.getElementById(modalMap[evId]);
+          var alreadyOpen = !!(mEl && mEl.style.display && mEl.style.display !== 'none');
+          window.popcPlaySfx(alreadyOpen ? 'effects/ui_close_cancel.mp3' : 'effects/ui_open_bag.mp3', 0.65);
+          return;
+        }
+        window.popcPlaySfx('effects/ui_button_click.mp3', 0.65);
       }
 
       window.popcSetMuted = function (muted) {
@@ -1542,16 +1717,22 @@
           bgMusic.muted = soundMuted;
           if (soundMuted) bgMusic.pause();
           else if (audioUnlocked) bgMusic.play().catch(function () {});
+        } else if (!soundMuted && audioUnlocked && (pendingMusicTrack || currentMusicRel)) {
+          startMusicTrack(pendingMusicTrack || currentMusicRel, false);
         }
         var btn = document.getElementById('popHudSoundBtn');
         if (btn) btn.classList.toggle('is-muted', soundMuted);
       };
 
       window.popcPlayMusic = function (relPath) {
-        if (!relPath || relPath === currentMusicRel) return;
-        currentMusicRel = relPath;
+        var norm = normalizeSoundPath(relPath, 'music');
+        if (!norm) return;
+        sceneMusicRequested = true;
+        if (norm === currentMusicRel && bgMusic && !bgMusic.paused) return;
+        currentMusicRel = norm;
+        pendingMusicTrack = norm;
         if (audioUnlocked) {
-          startMusicTrack(relPath);
+          startMusicTrack(norm, false);
         }
       };
 
@@ -1745,6 +1926,7 @@
       var cursorEl = document.getElementById('popCursor');
       var cCursorMode = 0;
       var hoverClickable = false;
+      var lastHoverEl = null;
 
       function updateCursorVisual() {
         if (!cursorEl) return;
@@ -1764,6 +1946,7 @@
         gameCard.addEventListener('pointerleave', function () {
           cursorEl.style.display = 'none';
           hoverClickable = false;
+          lastHoverEl = null;
         });
         gameCard.addEventListener('pointermove', function (e) {
           cursorEl.style.display = 'block';
@@ -1772,10 +1955,14 @@
           var oy = (mode === 2 || mode === 3) ? -18 : -4;
           cursorEl.style.transform = 'translate(' + (e.clientX + ox) + 'px,' + (e.clientY + oy) + 'px)';
 
-          var isClick = !!(e.target && e.target.closest && e.target.closest('[data-pop-clickable="1"]'));
+          var hoverEl = e.target && e.target.closest ? e.target.closest('[data-pop-clickable="1"]') : null;
+          var isClick = !!hoverEl;
+          if (hoverEl !== lastHoverEl) {
+            lastHoverEl = hoverEl;
+            if (isClick) playHoverSfx();
+          }
           if (isClick !== hoverClickable) {
             hoverClickable = isClick;
-            if (hoverClickable) playHoverSfx();
             updateCursorVisual();
           }
         });
@@ -1966,7 +2153,12 @@
           if (elapsed < 1200) {
             await new Promise(function (resolve) { setTimeout(resolve, 1200 - elapsed); });
           }
+          sceneMusicRequested = false;
           cSceneReady();
+          if (!sceneMusicRequested) {
+            var fbTrack = SCENE_MUSIC_FALLBACK[island + '/' + sceneName];
+            if (fbTrack) window.popcPlayMusic(fbTrack);
+          }
           canvas.focus();
         } catch (err) {
           console.error('[popc] scene load error:', err);
@@ -2097,7 +2289,6 @@
           balloonEl.innerHTML =
             '<div class="pop-balloon-box" role="button" tabindex="0" data-pop-event="40" data-pop-clickable="1">' +
             '<div>' + escapeHtml(text) + '</div>' +
-            '<span class="pop-balloon-hint">Click to continue</span>' +
             tailSvg +
             '</div>';
         }
@@ -2129,20 +2320,40 @@
         unlockAudio();
         var btn = e.target && e.target.closest ? e.target.closest('[data-pop-event]') : null;
         if (btn && cUiEvent) {
-          playClickSfx();
           var evId = parseInt(btn.getAttribute('data-pop-event'), 10);
-          if (!isNaN(evId)) cUiEvent(evId);
+          if (!isNaN(evId)) {
+            playClickSfxForEvent(evId);
+            cUiEvent(evId);
+          }
+        } else {
+          var clickable = e.target && e.target.closest ? e.target.closest('[data-pop-clickable="1"]') : null;
+          if (clickable) {
+            window.popcPlaySfx('effects/ui_button_click.mp3', 0.65);
+          }
         }
       });
 
       document.getElementById('popLoginPass').addEventListener('keydown', function (e) {
-        if (e.key === 'Enter' && cUiEvent) cUiEvent(4);
+        if (e.key === 'Enter' && cUiEvent) {
+          unlockAudio();
+          window.popcPlaySfx('effects/ui_button_click.mp3', 0.65);
+          cUiEvent(4);
+        }
       });
 
       window.addEventListener('keydown', function (e) {
         unlockAudio();
         var tag = document.activeElement ? document.activeElement.tagName : '';
         if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        if (e.keyCode === 27) {
+          var modals = document.querySelectorAll('.pop-modal-backdrop');
+          for (var mi = 0; mi < modals.length; mi++) {
+            if (modals[mi].style.display && modals[mi].style.display !== 'none') {
+              window.popcPlaySfx('effects/ui_close_cancel.mp3', 0.65);
+              break;
+            }
+          }
+        }
         if ([32, 37, 38, 39, 40].indexOf(e.keyCode) !== -1) e.preventDefault();
         if (cKey) cKey(e.keyCode, 1);
       });
@@ -2181,7 +2392,7 @@
         window.requestAnimationFrame(rafLoop);
       }
 
-      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261209c'; } })]).then(function (results) {
+      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261209d'; } })]).then(function (results) {
         mod = results[1];
         cInit = mod.cwrap('popc_init', 'number', ['number', 'number']);
         cResize = mod.cwrap('popc_resize', null, ['number', 'number']);

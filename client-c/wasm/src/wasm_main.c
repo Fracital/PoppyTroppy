@@ -34,6 +34,22 @@
 #define POPC_UI_DIALOG_ADVANCE      40
 #define POPC_UI_DIALOG_CHOICE_BASE  41
 
+/* Exact Poptropica.js CharacterMotionControl and gravity constants. */
+#define POPC_GRAVITY                1700.0f
+#define POPC_MAX_FALL               1000.0f
+#define POPC_JUMP_VEL               -900.0f
+#define POPC_JUMP_ARC_MAX_X         500.0f
+#define POPC_BASE_ACCEL             850.0f
+#define POPC_MOVE_FACTOR_X          240.0f
+#define POPC_MAX_VEL_X              800.0f
+#define POPC_RUN_SPEED              440.0f
+#define POPC_MIN_RUN_VEL            200.0f
+#define POPC_WALK_SPEED             10.0f
+#define POPC_FRICTION_STOP          5000.0f
+#define POPC_FRICTION_ACCEL         1000.0f
+#define POPC_DEADZONE_X             19.2f
+#define POPC_DEADZONE_Y             75.6f
+
 /* Layer draw order: 0..5 behind characters, 6 (foreground) in front. */
 enum {
     POPC_LAYER_BACKDROP     = 0,
@@ -84,6 +100,8 @@ typedef struct {
     int choice_exchange_idx[POPC_MAX_CHOICES];
     char choice_labels[POPC_MAX_CHOICES][192];
     bool is_amelia_intro;
+    float timer;
+    float duration;
 } popc_dialog_state_t;
 
 typedef struct {
@@ -142,6 +160,8 @@ typedef struct {
     char island[64];
     char scene_name[64];
     char scene_music[96];
+    float scene_music_volume;
+    bool scene_music_loop;
     char player_name[64];
     bool logged_in;
     int selected_char;
@@ -185,6 +205,7 @@ typedef struct {
 
     float walk_time;
     float jump_time;
+    float npc_anim_time[POP_MAX_NPCS];
     float sim_elapsed;
     double fps_accum_time;
     uint32_t fps_accum_frames;
@@ -213,6 +234,12 @@ EM_JS(void, js_request_avatar_part, (const char *slot_ptr, const char *part_ptr)
 EM_JS(void, js_play_music, (const char *rel_path_ptr), {
     if (typeof window !== 'undefined' && typeof window.popcPlayMusic === 'function') {
         window.popcPlayMusic(UTF8ToString(rel_path_ptr));
+    }
+});
+
+EM_JS(void, js_play_sfx, (const char *rel_path_ptr), {
+    if (typeof window !== 'undefined' && typeof window.popcPlaySfx === 'function') {
+        window.popcPlaySfx(UTF8ToString(rel_path_ptr));
     }
 });
 
@@ -517,11 +544,20 @@ static const popc_part_gaf_t *find_part_gaf(const char *key) {
 
 static void draw_avatar_instance(int target_slot, float sx, float sy, float scale,
                                  bool facing_left, PopAnimId anim_id, float anim_time,
-                                 const PopAvatarLook *look) {
+                                 bool is_speaking, const PopAvatarLook *look) {
     if (!look) return;
 
     PopAnimPose pose;
     pop_anim_sample(&g.rig, &g.anims, anim_id, anim_time, &pose);
+    if (is_speaking) {
+        /* Subtle speaking head bob and tilt so active dialog speakers look alive. */
+        float bob = sinf(anim_time * 14.0f) * 1.6f;
+        float tilt = sinf(anim_time * 9.5f) * 3.0f;
+        pose.joints[POP_JOINT_HEAD].y += bob;
+        pose.joints[POP_JOINT_HEAD].rot_deg += tilt;
+        pose.joints[POP_JOINT_HAIR].y += bob;
+        pose.joints[POP_JOINT_HAIR].rot_deg += tilt;
+    }
 
     PopAvatarDrawCmd cmds[POP_AVATAR_MAX_CMDS];
     size_t cmd_count = pop_avatar_emit_draw_order(&g.rig, &pose, look, cmds, POP_AVATAR_MAX_CMDS);
@@ -565,6 +601,10 @@ static void draw_avatar_instance(int target_slot, float sx, float sy, float scal
         }
 
         const PopGafScene *S = &part->scene;
+        float draw_jy = cmd->y;
+        if (is_speaking && cmd->slot == POP_SLOT_MOUTH) {
+            draw_jy += fabsf(sinf(anim_time * 16.0f)) * 2.2f;
+        }
         for (size_t p_i = 0; p_i < S->placement_count; p_i++) {
             const PopGafPlacement *p = &S->placements[p_i];
             if (p->element_index < 0 || (size_t)p->element_index >= S->element_count) {
@@ -574,7 +614,7 @@ static void draw_avatar_instance(int target_slot, float sx, float sy, float scal
             js_draw_avatar_part_gaf(
                 target_slot, key,
                 ox, oy, scale, flip_x,
-                cmd->x, cmd->y, cmd->rot_deg,
+                cmd->x, draw_jy, cmd->rot_deg,
                 p->a, p->b, p->c, p->d, p->tx, p->ty,
                 p->alpha, el->x, el->y, el->w, el->h,
                 el->pivot_x, el->pivot_y, el->scale,
@@ -701,12 +741,39 @@ static void resolve_player_hit_mask(float prev_x, float prev_y) {
 
 static void parse_scene_music_from_xml(const char *xml, size_t len) {
     g.scene_music[0] = '\0';
+    g.scene_music_volume = 0.7f;
+    g.scene_music_loop = true;
     if (!xml || len == 0) return;
+
+    /* Strip XML comments (<!-- ... -->) before parsing so commented-out tracks cannot leak. */
+    char *clean = (char *)pop_arena_alloc(&g.scene_arena, len + 1, 1);
+    if (!clean) return;
+    size_t r = 0;
+    size_t w = 0;
+    while (r < len) {
+        if (r + 4 <= len && memcmp(xml + r, "<!--", 4) == 0) {
+            r += 4;
+            while (r + 3 <= len && memcmp(xml + r, "-->", 3) != 0) {
+                r++;
+            }
+            if (r + 3 <= len) {
+                r += 3;
+            } else {
+                r = len;
+            }
+            continue;
+        }
+        clean[w++] = xml[r++];
+    }
+    clean[w] = '\0';
+
     pop_xml_doc_t doc;
-    if (!pop_xml_parse(&g.scene_arena, xml, len, &doc) || !doc.root) {
+    if (!pop_xml_parse(&g.scene_arena, clean, w, &doc) || !doc.root) {
         return;
     }
     if (!pop_str_eq(doc.root->tag, "merged")) return;
+
+    const pop_xml_node_t *fallback_asset = NULL;
     for (const pop_xml_node_t *f = doc.root->first_child; f; f = f->next_sibling) {
         if (!pop_str_eq(f->tag, "file")) continue;
         pop_str_t fpath = { NULL, 0 };
@@ -718,17 +785,51 @@ static void parse_scene_music_from_xml(const char *xml, size_t len) {
         for (const pop_xml_node_t *snd = sounds->first_child; snd; snd = snd->next_sibling) {
             if (!pop_str_eq(snd->tag, "sound")) continue;
             pop_str_t stype = { NULL, 0 };
-            if (pop_xml_get_attr(snd, "type", &stype) && pop_str_eq(stype, "music")) {
-                pop_str_t asset = pop_str_trim(pop_xml_child_text(snd, "asset"));
-                if (asset.len > 0) {
-                    char fname[72];
-                    copy_pop_str(asset, fname, sizeof(fname));
-                    snprintf(g.scene_music, sizeof(g.scene_music), "music/%s", fname);
-                    return;
+            if (!pop_xml_get_attr(snd, "type", &stype) || !pop_str_eq(stype, "music")) {
+                continue;
+            }
+            for (const pop_xml_node_t *a = snd->first_child; a; a = a->next_sibling) {
+                if (!pop_str_eq(a->tag, "asset")) continue;
+                pop_str_t text = pop_str_trim(a->text);
+                if (text.len == 0) continue;
+
+                pop_str_t ev_attr = { NULL, 0 };
+                bool is_event_gated =
+                    (pop_xml_get_attr(a, "triggeredByEvent", &ev_attr) && ev_attr.len > 0) ||
+                    (pop_xml_get_attr(a, "event", &ev_attr) && ev_attr.len > 0);
+                if (is_event_gated) {
+                    if (!fallback_asset) fallback_asset = a;
+                    continue;
                 }
+
+                char fname[72];
+                copy_pop_str(text, fname, sizeof(fname));
+                snprintf(g.scene_music, sizeof(g.scene_music), "music/%s", fname);
+
+                pop_str_t vol_attr = { NULL, 0 };
+                if (pop_xml_get_attr(a, "baseVolume", &vol_attr) && vol_attr.len > 0) {
+                    float v = 0.7f;
+                    if (pop_str_to_f32(vol_attr, &v) && v >= 0.0f && v <= 1.0f) {
+                        g.scene_music_volume = v;
+                    }
+                }
+                pop_str_t loop_attr = { NULL, 0 };
+                if (pop_xml_get_attr(a, "loop", &loop_attr)) {
+                    g.scene_music_loop = !pop_str_eq(loop_attr, "false");
+                }
+                return;
             }
         }
         break;
+    }
+
+    if (fallback_asset) {
+        pop_str_t text = pop_str_trim(fallback_asset->text);
+        if (text.len > 0) {
+            char fname[72];
+            copy_pop_str(text, fname, sizeof(fname));
+            snprintf(g.scene_music, sizeof(g.scene_music), "music/%s", fname);
+        }
     }
 }
 
@@ -935,6 +1036,24 @@ static int dialog_find_by_trigger(const char *char_id, const char *trig_ev) {
     return -1;
 }
 
+static float compute_dialog_duration(const char *text) {
+    size_t len = text ? strlen(text) : 0;
+    float d = 1.8f + 0.055f * (float)len;
+    if (d < 2.2f) d = 2.2f;
+    if (d > 6.0f) d = 6.0f;
+    return d;
+}
+
+static bool is_npc_active_speaker(size_t npc_idx) {
+    if (!g.dialog.active || g.dialog.has_choices) return false;
+    if (g.dialog.speaker_id[0] == '\0' || strcmp(g.dialog.speaker_id, "player") == 0) return false;
+    if (npc_idx >= g.scene.npc_count) return false;
+    const pop_str_t nid = g.scene.npcs[npc_idx].id;
+    if (pop_str_eq(nid, g.dialog.speaker_id)) return true;
+    size_t slen = strlen(g.dialog.speaker_id);
+    return (nid.len >= slen && memcmp(nid.data, g.dialog.speaker_id, slen) == 0);
+}
+
 static void dialog_show_entry(int idx, bool is_amelia_intro) {
     if (idx < 0 || (size_t)idx >= g.scene.dialog_count) {
         dialog_close();
@@ -971,6 +1090,9 @@ static void dialog_show_entry(int idx, bool is_amelia_intro) {
         copy_pop_str(E->text, g.dialog.text, sizeof(g.dialog.text));
         if (g.dialog.text[0] == '\0') {
             dialog_close();
+        } else {
+            g.dialog.timer = 0.0f;
+            g.dialog.duration = compute_dialog_duration(g.dialog.text);
         }
     }
 }
@@ -1043,6 +1165,8 @@ static void dialog_choose(int choice_idx) {
         copy_pop_str(X->answer_link_entity, g.dialog.next_link_entity, sizeof(g.dialog.next_link_entity));
         copy_pop_str(X->answer_trigger_event, g.dialog.pending_trigger, sizeof(g.dialog.pending_trigger));
         copy_pop_str(X->answer_trigger_args, g.dialog.pending_trigger_args, sizeof(g.dialog.pending_trigger_args));
+        g.dialog.timer = 0.0f;
+        g.dialog.duration = compute_dialog_duration(g.dialog.text);
         return;
     }
 
@@ -1245,7 +1369,7 @@ static void render_carousel_avatars(void) {
         draw_avatar_instance(
             s, 130.0f, 285.0f, 0.78f,
             (s == 2), POP_ANIM_STAND, g.sim_elapsed + phase_off,
-            &g.quickpick_looks[indices[s]]
+            false, &g.quickpick_looks[indices[s]]
         );
     }
 }
@@ -1470,6 +1594,10 @@ int popc_load_bundle(const char *island, const char *scene_name,
     g.click_move_active = false;
     g.walk_time = 0.0f;
     g.jump_time = 0.0f;
+    /* Stagger each NPC's initial animation phase so idle NPCs do not move in unison. */
+    for (size_t i = 0; i < POP_MAX_NPCS; i++) {
+        g.npc_anim_time[i] = (float)i * 0.6180339f * 1.7f;
+    }
     pop_engine_sample_render(&g.eng, &g.render);
     return 1;
 }
@@ -1966,6 +2094,145 @@ void popc_pointer(float canvas_x, float canvas_y, int event_type) {
     }
 }
 
+static void step_player_physics_tick(float dt, bool want_kb_jump) {
+    pop_body_t *pl = &g.eng.player;
+    pl->prev_x = pl->x;
+    pl->prev_y = pl->y;
+
+    bool controls_enabled = (g.active_modal == 0 && !g.dialog.active);
+    bool horiz_command = false;
+    float desired_ax = 0.0f;
+    float max_speed_x = POPC_RUN_SPEED;
+    bool trigger_jump = false;
+    bool mouse_jump = false;
+    float mouse_jump_dx = 0.0f;
+
+    if (controls_enabled) {
+        int kb_dir = 0;
+        if (g.key_left) kb_dir -= 1;
+        if (g.key_right) kb_dir += 1;
+
+        if (kb_dir != 0) {
+            horiz_command = true;
+            max_speed_x = POPC_RUN_SPEED;
+            float dir = (float)kb_dir;
+            if (pl->vx * dir < 0.0f) {
+                desired_ax = dir * (POPC_BASE_ACCEL + POPC_FRICTION_ACCEL);
+            } else {
+                desired_ax = dir * POPC_BASE_ACCEL * 1.5f;
+            }
+        } else if (g.pointer_down) {
+            float wx = g.pointer_canvas_x + g.render.camera_x;
+            float wy = g.pointer_canvas_y + g.render.camera_y;
+            float dx = wx - pl->x;
+            float dy = wy - pl->y;
+            float adx = fabsf(dx);
+            if (adx > POPC_DEADZONE_X) {
+                horiz_command = true;
+                max_speed_x = POPC_MAX_VEL_X;
+                float scale = dx / POPC_MOVE_FACTOR_X;
+                if (scale > 2.5f) scale = 2.5f;
+                if (scale < -2.5f) scale = -2.5f;
+                desired_ax = POPC_BASE_ACCEL * scale;
+                if (pl->vx * dx < 0.0f) {
+                    desired_ax += (dx > 0.0f ? POPC_FRICTION_ACCEL : -POPC_FRICTION_ACCEL);
+                }
+            }
+            if (dy < -POPC_DEADZONE_Y && pl->grounded) {
+                trigger_jump = true;
+                mouse_jump = true;
+                mouse_jump_dx = dx;
+            }
+        } else if (g.click_move_active) {
+            float dx = g.click_target_x - pl->x;
+            float dy = g.click_target_y - pl->y;
+            float adx = fabsf(dx);
+            if (adx <= POPC_DEADZONE_X) {
+                g.click_move_active = false;
+                if (g.hovered_door < 0 && g.hovered_npc < 0) {
+                    set_cursor_if_changed(POP_CURSOR_DEFAULT);
+                }
+            } else {
+                horiz_command = true;
+                max_speed_x = POPC_RUN_SPEED;
+                float scale = dx / POPC_MOVE_FACTOR_X;
+                if (scale > 0.0f && scale < 0.45f) scale = 0.45f;
+                if (scale < 0.0f && scale > -0.45f) scale = -0.45f;
+                if (scale > 2.0f) scale = 2.0f;
+                if (scale < -2.0f) scale = -2.0f;
+                desired_ax = POPC_BASE_ACCEL * scale;
+                if (pl->vx * dx < 0.0f) {
+                    desired_ax += (dx > 0.0f ? POPC_FRICTION_ACCEL : -POPC_FRICTION_ACCEL);
+                }
+                if (dy < -POPC_DEADZONE_Y && pl->grounded) {
+                    trigger_jump = true;
+                    mouse_jump = true;
+                    mouse_jump_dx = dx;
+                }
+            }
+        }
+
+        if (want_kb_jump && pl->grounded) {
+            trigger_jump = true;
+        }
+    }
+
+    if (horiz_command) {
+        pl->vx += desired_ax * dt;
+        if (pl->vx > max_speed_x) pl->vx = max_speed_x;
+        if (pl->vx < -max_speed_x) pl->vx = -max_speed_x;
+    } else {
+        /* Crisp Poptropica stopping on ground; gentle drag while airborne. */
+        float decel = (pl->grounded ? POPC_FRICTION_STOP : (POPC_FRICTION_ACCEL * 0.25f)) * dt;
+        if (fabsf(pl->vx) <= decel) {
+            pl->vx = 0.0f;
+        } else if (pl->vx > 0.0f) {
+            pl->vx -= decel;
+        } else {
+            pl->vx += decel;
+        }
+    }
+
+    if (pl->vx < -POPC_WALK_SPEED) {
+        pl->facing_left = true;
+    } else if (pl->vx > POPC_WALK_SPEED) {
+        pl->facing_left = false;
+    }
+
+    if (trigger_jump && pl->grounded) {
+        pl->vy = POPC_JUMP_VEL;
+        pl->grounded = false;
+        if (mouse_jump && fabsf(mouse_jump_dx) > POPC_DEADZONE_X) {
+            /* Give pointer-driven jumps a horizontal arc toward the cursor. */
+            float arc_vx = (mouse_jump_dx / POPC_MOVE_FACTOR_X) * POPC_RUN_SPEED;
+            if (arc_vx > POPC_JUMP_ARC_MAX_X) arc_vx = POPC_JUMP_ARC_MAX_X;
+            if (arc_vx < -POPC_JUMP_ARC_MAX_X) arc_vx = -POPC_JUMP_ARC_MAX_X;
+            pl->vx = arc_vx;
+            pl->facing_left = (arc_vx < 0.0f);
+        }
+    }
+
+    pl->vy += POPC_GRAVITY * dt;
+    if (pl->vy > POPC_MAX_FALL) {
+        pl->vy = POPC_MAX_FALL;
+    }
+
+    pl->x += pl->vx * dt;
+    pl->y += pl->vy * dt;
+
+    if (pl->y < g.scene.bounds.top) {
+        pl->y = g.scene.bounds.top;
+        if (pl->vy < 0.0f) pl->vy = 0.0f;
+    }
+
+    bool was_airborne = !pl->grounded;
+    float pre_land_vy = pl->vy;
+    resolve_player_hit_mask(pl->prev_x, pl->prev_y);
+    if (was_airborne && pre_land_vy > 180.0f && pl->grounded) {
+        js_play_sfx("effects/ls_concrete_01.mp3");
+    }
+}
+
 EMSCRIPTEN_KEEPALIVE
 void popc_frame(double raw_dt) {
     if (raw_dt < 0.0) raw_dt = 0.0;
@@ -1993,63 +2260,57 @@ void popc_frame(double raw_dt) {
         return;
     }
 
-    pop_input_t input;
-    input.move_x = 0.0f;
-    input.jump = g.dialog.active ? false : (g.jump_queued || g.key_jump || g.key_up);
-    g.jump_queued = false;
-
-    if (g.active_modal == 0 && !g.dialog.active) {
-        if (g.key_left) input.move_x -= 1.0f;
-        if (g.key_right) input.move_x += 1.0f;
-
-        if (g.pointer_down && fabsf(input.move_x) < 0.01f) {
-            float wx = g.pointer_canvas_x + g.render.camera_x;
-            float wy = g.pointer_canvas_y + g.render.camera_y;
-            float dx = wx - g.eng.player.x;
-            float dy = wy - g.eng.player.y;
-            float adx = fabsf(dx);
-            if (adx > 140.0f) {
-                input.move_x = (dx > 0.0f) ? 1.0f : -1.0f;
-            } else if (adx >= 35.0f) {
-                input.move_x = (dx > 0.0f) ? 0.55f : -0.55f;
-            }
-            if (dy < -65.0f && g.eng.player.grounded) {
-                input.jump = true;
-                if (adx >= 18.0f) {
-                    float arc = dx / 140.0f;
-                    if (arc < -1.0f) arc = -1.0f;
-                    if (arc > 1.0f) arc = 1.0f;
-                    input.move_x = arc;
-                }
-            }
-        } else if (g.click_move_active && fabsf(input.move_x) < 0.01f) {
-            float dx = g.click_target_x - g.eng.player.x;
-            float adx = fabsf(dx);
-            if (adx < 24.0f) {
-                g.click_move_active = false;
-                if (g.hovered_door < 0 && g.hovered_npc < 0) {
-                    set_cursor_if_changed(POP_CURSOR_DEFAULT);
-                }
-            } else {
-                input.move_x = (adx > 140.0f) ? ((dx > 0.0f) ? 1.0f : -1.0f)
-                                              : ((dx > 0.0f) ? 0.55f : -0.55f);
-                if (g.click_target_y < g.eng.player.y - 65.0f && g.eng.player.grounded) {
-                    input.jump = true;
-                }
+    /* Advance dialog auto-advance timer on active non-choice statements. */
+    if (g.active_modal == 0 && g.dialog.active && !g.dialog.has_choices && g.dialog.duration > 0.0f) {
+        g.dialog.timer += (float)raw_dt;
+        if (g.dialog.timer >= g.dialog.duration) {
+            dialog_advance();
+            if (g.screen != POP_SCREEN_WORLD) {
+                return;
             }
         }
     }
 
+    /* Advance every NPC's animation clock continuously every frame. */
+    for (size_t i = 0; i < g.eng.npc_count && i < POP_MAX_NPCS; i++) {
+        g.npc_anim_time[i] += (float)raw_dt;
+    }
+
+    bool want_kb_jump = (!g.dialog.active && g.active_modal == 0)
+        ? (g.jump_queued || g.key_jump || g.key_up)
+        : false;
+    g.jump_queued = false;
+
     double rem = raw_dt;
     while (rem > 0.0) {
         double slice = rem > POP_FIXED_DT ? POP_FIXED_DT : rem;
-        float prev_x = g.eng.player.x;
-        float prev_y = g.eng.player.y;
+        pop_body_t saved_player = g.eng.player;
         float prev_cam_x = g.eng.camera.x;
         float prev_cam_y = g.eng.camera.y;
-        uint32_t ticks = pop_engine_step(&g.eng, slice, &input);
+
+        /* Pause patrolling for the active dialog speaker so they stay put while talking. */
+        float speaker_saved_x[POP_MAX_NPCS];
+        bool speaker_frozen[POP_MAX_NPCS];
+        for (size_t i = 0; i < g.eng.npc_count && i < POP_MAX_NPCS; i++) {
+            speaker_frozen[i] = is_npc_active_speaker(i);
+            speaker_saved_x[i] = g.eng.npcs[i].body.x;
+        }
+
+        pop_input_t zero_input = { 0.0f, false };
+        uint32_t ticks = pop_engine_step(&g.eng, slice, &zero_input);
         if (ticks > 0) {
-            resolve_player_hit_mask(prev_x, prev_y);
+            g.eng.player = saved_player;
+            for (size_t i = 0; i < g.eng.npc_count && i < POP_MAX_NPCS; i++) {
+                if (speaker_frozen[i]) {
+                    g.eng.npcs[i].body.x = speaker_saved_x[i];
+                    g.eng.npcs[i].body.prev_x = speaker_saved_x[i];
+                }
+            }
+
+            for (uint32_t t = 0; t < ticks; t++) {
+                step_player_physics_tick((float)POP_FIXED_DT, want_kb_jump);
+                want_kb_jump = false;
+            }
 
             /* 1:1 Poptropica smooth camera lerp (0.16/tick) with subtle velocity look-ahead. */
             float lookahead = g.eng.player.vx * 0.22f;
@@ -2073,15 +2334,18 @@ void popc_frame(double raw_dt) {
 
             if (g.eng.player.grounded) {
                 g.jump_time = 0.0f;
-                if (fabsf(g.eng.player.vx) > 5.0f) {
-                    g.walk_time += (float)(POP_FIXED_DT * (double)ticks);
+                float avx = fabsf(g.eng.player.vx);
+                if (avx >= POPC_WALK_SPEED) {
+                    float anim_scale = avx / POPC_MIN_RUN_VEL;
+                    if (anim_scale < 0.55f) anim_scale = 0.55f;
+                    if (anim_scale > 1.85f) anim_scale = 1.85f;
+                    g.walk_time += (float)(POP_FIXED_DT * (double)ticks) * anim_scale;
                 } else {
                     g.walk_time = 0.0f;
                 }
             } else {
                 g.jump_time += (float)(POP_FIXED_DT * (double)ticks);
             }
-            input.jump = false;
         }
         rem -= slice;
     }
@@ -2161,13 +2425,17 @@ void popc_frame(double raw_dt) {
         if (sx < -100.0f || sx > (float)g.view_w + 100.0f) continue;
 
         const PopAvatarLook *nlook = (i < g.npc_look_count) ? &g.npc_looks[i] : &g.quickpick_looks[0];
-        bool patrolling = (g.eng.npcs[i].range_x > 0.0f);
+        bool speaking = is_npc_active_speaker(i);
+        bool patrolling = (!speaking && g.eng.npcs[i].range_x > 0.0f);
+        bool npc_facing_left = speaking
+            ? (g.render.player_x < g.render.npc_x[i])
+            : g.eng.npcs[i].body.facing_left;
         draw_avatar_instance(
             -1, sx, sy, g.rig.scale,
-            g.eng.npcs[i].body.facing_left,
+            npc_facing_left,
             patrolling ? POP_ANIM_WALK : POP_ANIM_STAND,
-            g.sim_elapsed + (float)i * 0.37f,
-            nlook
+            g.npc_anim_time[i],
+            speaking, nlook
         );
     }
 
@@ -2177,14 +2445,16 @@ void popc_frame(double raw_dt) {
     if (!g.eng.player.grounded) {
         pl_anim = POP_ANIM_JUMP;
         pl_time = g.jump_time;
-    } else if (fabsf(g.eng.player.vx) > 5.0f) {
+    } else if (fabsf(g.eng.player.vx) >= POPC_WALK_SPEED) {
         pl_anim = POP_ANIM_WALK;
         pl_time = g.walk_time;
     }
+    bool player_speaking = (g.dialog.active && !g.dialog.has_choices &&
+                            strcmp(g.dialog.speaker_id, "player") == 0);
     draw_avatar_instance(
         -1, g.render.player_x - cam_x, g.render.player_y - cam_y, g.rig.scale,
         g.eng.player.facing_left, pl_anim, pl_time,
-        &g.player_look
+        player_speaking, &g.player_look
     );
 
     /* Real Poptropica foreground GAF layer on top of characters. */
@@ -2209,12 +2479,12 @@ int popc_get_stats(char *out_buf, int out_cap) {
         "\"player_x\":%.1f,\"player_y\":%.1f,\"grounded\":%d,"
         "\"camera_x\":%.1f,\"camera_y\":%.1f,\"floor_y\":%.1f,"
         "\"hit_w\":%d,\"hit_h\":%d,\"quickpick_count\":%zu,"
-        "\"part_gafs\":%zu,\"npcs\":%zu,\"doors\":%zu,\"fps\":%.1f}",
+        "\"part_gafs\":%zu,\"npcs\":%zu,\"doors\":%zu,\"music\":\"%s\",\"fps\":%.1f}",
         g.island, g.scene_name, (int)g.screen,
         g.render.player_x, g.render.player_y, g.eng.player.grounded ? 1 : 0,
         g.render.camera_x, g.render.camera_y, g.scene_floor_y,
         g.hit_w, g.hit_h, g.quickpick_count,
-        g.part_gaf_count, g.render.npc_count, g.door_count, g.fps_display
+        g.part_gaf_count, g.render.npc_count, g.door_count, g.scene_music, g.fps_display
     );
     return n > 0 ? n : 0;
 }

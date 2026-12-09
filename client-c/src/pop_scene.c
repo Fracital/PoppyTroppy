@@ -361,6 +361,34 @@ static void parse_dialogs_node(pop_arena_t *arena, const pop_xml_node_t *dialogs
     scene->dialog_count = idx;
 }
 
+/*
+ * Strip XML comments (<!-- ... -->) in place before DOM parsing so commented
+ * tags in merged scene bundles (such as legacy tracks in sounds.xml) cannot
+ * leak into parsed scene data.
+ */
+static void strip_xml_comments_in_place(char *buf, size_t *io_len) {
+    size_t len = *io_len;
+    size_t r = 0;
+    size_t w = 0;
+    while (r < len) {
+        if (r + 4 <= len && memcmp(buf + r, "<!--", 4) == 0) {
+            r += 4;
+            while (r + 3 <= len && memcmp(buf + r, "-->", 3) != 0) {
+                r++;
+            }
+            if (r + 3 <= len) {
+                r += 3;
+            } else {
+                r = len;
+            }
+            continue;
+        }
+        buf[w++] = buf[r++];
+    }
+    buf[w] = '\0';
+    *io_len = w;
+}
+
 bool pop_scene_load_bundle(pop_arena_t *arena, const char *path, pop_scene_t *out_scene) {
     if (!arena || !path || !out_scene) {
         return false;
@@ -372,6 +400,7 @@ bool pop_scene_load_bundle(pop_arena_t *arena, const char *path, pop_scene_t *ou
     if (!read_file_into_arena(arena, path, &raw, &raw_len)) {
         return false;
     }
+    strip_xml_comments_in_place(raw, &raw_len);
 
     char *path_copy = pop_arena_strdup_slice(arena, pop_str_from_cstr(path));
     if (!path_copy) {
