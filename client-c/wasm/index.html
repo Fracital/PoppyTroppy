@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PoppyTroppy C/WASM Client</title>
+  <style>
+    :root {
+      --pp-page: #000000;
+      --pp-card: #05070c;
+      --pp-text: #ffffff;
+      --pp-muted: #9a9a9a;
+      --pp-border: #b6b6b6;
+      --pp-link: #4ca9fb;
+      --pp-link-hover: #71cffe;
+      --pp-accent: #e8ed58;
+      --pp-raised: #1a1a1a;
+      --pp-hover: #252525;
+      --pp-ok: #4ade80;
+      --pp-warn: #facc15;
+      --pp-err: #f87171;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--pp-page);
+      background-image: radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 0);
+      background-size: 16px 16px;
+      color: var(--pp-text);
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    }
+
+    .wrapper {
+      width: 97%;
+      height: 100vh;
+      height: 100dvh;
+      margin: 0 auto;
+      padding: 10px 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .head {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px 14px;
+      min-height: 58px;
+      padding: 7px 14px;
+      border: 1px solid var(--pp-border);
+      border-radius: 5px;
+      background: repeating-linear-gradient(
+        -45deg,
+        #000000 0px,
+        #000000 4px,
+        #0c0c0c 4px,
+        #0c0c0c 8px
+      );
+    }
+
+    .head-brand {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      min-width: 0;
+    }
+
+    .head h1 {
+      margin: 0;
+      font-size: 1.15rem;
+      font-weight: 800;
+      letter-spacing: 0.01em;
+    }
+
+    .head h1 a {
+      color: var(--pp-text);
+      text-decoration: none;
+    }
+
+    .head h1 a:hover {
+      color: var(--pp-link-hover);
+    }
+
+    .splash {
+      appearance: none;
+      border: 0;
+      padding: 0;
+      background: transparent;
+      color: var(--pp-accent);
+      font: 600 0.85rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+      cursor: pointer;
+      transition: opacity 180ms ease;
+    }
+
+    .splash.is-fading {
+      opacity: 0;
+    }
+
+    .head-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .scene-select {
+      height: 32px;
+      padding: 0 10px;
+      border: 1px solid var(--pp-border);
+      border-radius: 4px;
+      background: var(--pp-raised);
+      color: var(--pp-text);
+      font: 600 0.82rem ui-monospace, SFMono-Regular, Menlo, monospace;
+      cursor: pointer;
+    }
+
+    .scene-select:hover {
+      background: var(--pp-hover);
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 32px;
+      padding: 0 10px;
+      border: 1px solid #555555;
+      border-radius: 4px;
+      background: rgba(15, 18, 26, 0.92);
+      color: #d4e8ff;
+      font: 600 0.76rem ui-monospace, SFMono-Regular, Menlo, monospace;
+      cursor: pointer;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--pp-warn);
+      box-shadow: 0 0 6px var(--pp-warn);
+    }
+
+    .status-pill.is-ok .status-dot {
+      background: var(--pp-ok);
+      box-shadow: 0 0 6px var(--pp-ok);
+    }
+
+    .status-pill.is-err .status-dot {
+      background: var(--pp-err);
+      box-shadow: 0 0 6px var(--pp-err);
+    }
+
+    .git-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 32px;
+      padding: 0 11px;
+      border: 1px solid var(--pp-border);
+      border-radius: 4px;
+      background: var(--pp-raised);
+      color: var(--pp-text);
+      font: 600 0.82rem system-ui, -apple-system, sans-serif;
+      text-decoration: none;
+    }
+
+    .git-link:hover {
+      background: var(--pp-hover);
+      border-color: var(--pp-link);
+    }
+
+    .git-mark {
+      width: 15px;
+      height: 15px;
+      fill: currentColor;
+    }
+
+    .game-card {
+      position: relative;
+      flex: 1 1 auto;
+      min-height: 0;
+      border: 1px solid var(--pp-border);
+      border-radius: 5px;
+      background: var(--pp-card);
+      overflow: hidden;
+    }
+
+    #popcCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+      outline: none;
+    }
+
+    .toast {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      max-width: 360px;
+      padding: 8px 12px;
+      border: 1px solid var(--pp-accent);
+      border-radius: 5px;
+      background: rgba(0, 0, 0, 0.88);
+      color: var(--pp-accent);
+      font: 600 0.78rem ui-monospace, SFMono-Regular, Menlo, monospace;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-6px);
+      transition: opacity 180ms ease, transform 180ms ease;
+    }
+
+    .toast.is-visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrapper">
+    <header class="head">
+      <div class="head-brand">
+        <h1><a href="/popc/">PoppyTroppy C/WASM Client</a></h1>
+        <button id="popcSplash" class="splash" type="button" title="Click for next splash">
+          C11 + WebAssembly, zero Flash
+        </button>
+      </div>
+      <div class="head-actions">
+        <select id="sceneSelect" class="scene-select" aria-label="Island and scene selector">
+          <option value="hub/homeHub">hub / homeHub</option>
+          <option value="carrot/mainStreet">carrot / mainStreet</option>
+          <option value="myth/mainStreet">myth / mainStreet</option>
+          <option value="time/mainStreet">time / mainStreet</option>
+          <option value="fairytale/mainStreet">fairytale / mainStreet</option>
+          <option value="goofball/mainStreet">goofball / mainStreet</option>
+          <option value="prison/mainStreet">prison / mainStreet</option>
+          <option value="jadeScarab/mainStreet">jadeScarab / mainStreet</option>
+        </select>
+
+        <button id="liveStatusPill" class="status-pill" type="button" title="Click to re-check /pop/api/healthz and SFS2X BlueBox">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="liveStatusText">API: checking | SFS2X: checking</span>
+        </button>
+
+        <a class="git-link" href="https://github.com/Fracital/PoppyTroppy" target="_blank" rel="noopener noreferrer">
+          <svg class="git-mark" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z" />
+          </svg>
+          <span>Fork us on GitHub</span>
+        </a>
+      </div>
+    </header>
+
+    <main class="game-card">
+      <canvas id="popcCanvas" tabindex="0"></canvas>
+      <div id="popcToast" class="toast" role="status" aria-live="polite"></div>
+    </main>
+  </div>
+
+  <script src="popc.js"></script>
+  <script>
+    (function () {
+      'use strict';
+
+      var splashes = [
+        'C11 + WebAssembly, zero Flash',
+        '60 Hz fixed-step sim, uncapped FPS',
+        'Arena-backed XML parser in WASM',
+        'Real Poptropica .bundle.xml scenes',
+        'Live SFS2X BlueBox WebSocket backend',
+        'Compiled with Emscripten, 0 warnings'
+      ];
+      var splashEl = document.getElementById('popcSplash');
+      var splashIdx = Math.floor(Math.random() * splashes.length);
+      var fadeTimer = null;
+
+      function setSplash(idx) {
+        if (!splashEl) return;
+        splashEl.classList.add('is-fading');
+        if (fadeTimer) window.clearTimeout(fadeTimer);
+        fadeTimer = window.setTimeout(function () {
+          splashEl.textContent = splashes[idx];
+          splashEl.classList.remove('is-fading');
+        }, 160);
+      }
+
+      if (splashEl) {
+        splashEl.textContent = splashes[splashIdx];
+        splashEl.addEventListener('click', function () {
+          splashIdx = (splashIdx + 1) % splashes.length;
+          setSplash(splashIdx);
+        });
+      }
+
+      var toastEl = document.getElementById('popcToast');
+      var toastTimer = null;
+      function showToast(msg) {
+        if (!toastEl) return;
+        toastEl.textContent = msg;
+        toastEl.classList.add('is-visible');
+        if (toastTimer) window.clearTimeout(toastTimer);
+        toastTimer = window.setTimeout(function () {
+          toastEl.classList.remove('is-visible');
+        }, 3200);
+      }
+
+      /* Build a minimal SFS2X binary Handshake packet (c=0, a=0, p={api:"1.7.15", cl:"Poppytroppy-WASM"}). */
+      function buildSfsHandshakePacket() {
+        var bytes = [];
+        function putU8(v) { bytes.push(v & 0xff); }
+        function putU16(v) { bytes.push((v >> 8) & 0xff, v & 0xff); }
+        function putStr(s) {
+          putU16(s.length);
+          for (var i = 0; i < s.length; i++) putU8(s.charCodeAt(i));
+        }
+
+        /* Inner SFSObject p: 2 entries ("api", "cl"). */
+        var body = [];
+        function bU8(v) { body.push(v & 0xff); }
+        function bU16(v) { body.push((v >> 8) & 0xff, v & 0xff); }
+        function bStr(s) {
+          bU16(s.length);
+          for (var i = 0; i < s.length; i++) bU8(s.charCodeAt(i));
+        }
+
+        /* Root SFSObject (0x12), 3 entries: c (byte 0), a (short 0), p (object). */
+        bU8(0x12);
+        bU16(3);
+        bStr('c'); bU8(0x02); bU8(0x00);
+        bStr('a'); bU8(0x03); bU16(0x0000);
+        bStr('p'); bU8(0x12); bU16(2);
+        bStr('api'); bU8(0x08); bStr('1.7.15');
+        bStr('cl');  bU8(0x08); bStr('Poppytroppy-WASM');
+
+        /* SFS2X frame header: 0x80 (binary, uncompressed, 2-byte length) + payload length. */
+        putU8(0x80);
+        putU16(body.length);
+        for (var j = 0; j < body.length; j++) putU8(body[j]);
+        return new Uint8Array(bytes);
+      }
+
+      var statusPill = document.getElementById('liveStatusPill');
+      var statusText = document.getElementById('liveStatusText');
+      var apiState = 'checking';
+      var wsState = 'checking';
+
+      function renderLiveStatus() {
+        if (!statusPill || !statusText) return;
+        statusText.textContent = 'API: ' + apiState + ' | SFS2X: ' + wsState;
+        statusPill.classList.remove('is-ok', 'is-err');
+        if (apiState === 'OK' && wsState === 'HANDSHAKE OK') {
+          statusPill.classList.add('is-ok');
+        } else if (apiState === 'ERR' && wsState === 'ERR') {
+          statusPill.classList.add('is-err');
+        }
+      }
+
+      function probeBackend() {
+        apiState = 'checking';
+        wsState = 'checking';
+        renderLiveStatus();
+
+        fetch('/pop/api/healthz', { cache: 'no-store' })
+          .then(function (res) {
+            apiState = res.ok ? 'OK' : ('HTTP ' + res.status);
+            renderLiveStatus();
+          })
+          .catch(function () {
+            apiState = 'ERR';
+            renderLiveStatus();
+          });
+
+        try {
+          var proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+          var wsUrl = proto + '//' + window.location.host + '/pop/BlueBox/websocket';
+          var ws = new WebSocket(wsUrl);
+          ws.binaryType = 'arraybuffer';
+          var settled = false;
+          var timer = window.setTimeout(function () {
+            if (!settled) {
+              settled = true;
+              wsState = 'TIMEOUT';
+              renderLiveStatus();
+              try { ws.close(); } catch (_) {}
+            }
+          }, 4000);
+
+          ws.onopen = function () {
+            ws.send(buildSfsHandshakePacket());
+          };
+          ws.onmessage = function (ev) {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(timer);
+            var bytes = new Uint8Array(ev.data);
+            var ascii = '';
+            for (var i = 0; i < bytes.length; i++) {
+              ascii += (bytes[i] >= 32 && bytes[i] < 127) ? String.fromCharCode(bytes[i]) : '.';
+            }
+            wsState = ascii.indexOf('tk') !== -1 ? 'HANDSHAKE OK' : 'BINARY OK';
+            renderLiveStatus();
+            try { ws.close(); } catch (_) {}
+          };
+          ws.onerror = function () {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(timer);
+            wsState = 'ERR';
+            renderLiveStatus();
+          };
+        } catch (_) {
+          wsState = 'ERR';
+          renderLiveStatus();
+        }
+      }
+
+      if (statusPill) {
+        statusPill.addEventListener('click', probeBackend);
+      }
+      probeBackend();
+
+      var canvas = document.getElementById('popcCanvas');
+      var sceneSelect = document.getElementById('sceneSelect');
+      var mod = null;
+      var cInit = null;
+      var cResize = null;
+      var cLoadBundle = null;
+      var cFrame = null;
+      var cKey = null;
+      var cPointer = null;
+      var lastTs = 0;
+
+      function syncCanvasSize() {
+        if (!canvas) return;
+        var rect = canvas.getBoundingClientRect();
+        var w = Math.max(320, Math.floor(rect.width));
+        var h = Math.max(240, Math.floor(rect.height));
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+          if (cResize) {
+            cResize(w, h);
+          }
+        }
+      }
+
+      function ensureDropdownOption(value) {
+        if (!sceneSelect) return;
+        for (var i = 0; i < sceneSelect.options.length; i++) {
+          if (sceneSelect.options[i].value === value) {
+            sceneSelect.value = value;
+            return;
+          }
+        }
+        var opt = document.createElement('option');
+        opt.value = value;
+        opt.textContent = value.replace('/', ' / ');
+        sceneSelect.appendChild(opt);
+        sceneSelect.value = value;
+      }
+
+      function loadScene(island, sceneName) {
+        if (!mod || !cLoadBundle) return;
+        var key = island + '/' + sceneName;
+        var url = '/pop/resources/data/scenes/' + encodeURIComponent(island) + '/' + encodeURIComponent(sceneName) + '.bundle.xml';
+        showToast('Loading ' + key + '...');
+
+        fetch(url)
+          .then(function (res) {
+            if (!res.ok) {
+              throw new Error('HTTP ' + res.status + ' for ' + key);
+            }
+            return res.arrayBuffer();
+          })
+          .then(function (buf) {
+            var bytes = new Uint8Array(buf);
+            var ptr = mod._malloc(bytes.length);
+            mod.HEAPU8.set(bytes, ptr);
+            var ok = cLoadBundle(island, sceneName, ptr, bytes.length);
+            mod._free(ptr);
+            if (!ok) {
+              showToast('Failed to parse ' + key + '.bundle.xml');
+            } else {
+              ensureDropdownOption(key);
+              showToast('Loaded ' + key + ' (' + (bytes.length / 1024).toFixed(1) + ' KB XML)');
+            }
+          })
+          .catch(function (err) {
+            showToast('Could not load ' + key + ': ' + err.message);
+          });
+      }
+
+      window.popcRequestScene = function (island, sceneName) {
+        loadScene(island, sceneName);
+      };
+
+      if (sceneSelect) {
+        sceneSelect.addEventListener('change', function () {
+          var parts = sceneSelect.value.split('/');
+          if (parts.length === 2) {
+            loadScene(parts[0], parts[1]);
+          }
+          canvas.focus();
+        });
+      }
+
+      window.addEventListener('keydown', function (e) {
+        if (document.activeElement === sceneSelect) return;
+        if ([32, 37, 38, 39, 40].indexOf(e.keyCode) !== -1) {
+          e.preventDefault();
+        }
+        if (cKey) cKey(e.keyCode, 1);
+      });
+
+      window.addEventListener('keyup', function (e) {
+        if (cKey) cKey(e.keyCode, 0);
+      });
+
+      canvas.addEventListener('pointermove', function (e) {
+        if (!cPointer) return;
+        var rect = canvas.getBoundingClientRect();
+        cPointer(e.clientX - rect.left, e.clientY - rect.top, 0);
+      });
+
+      canvas.addEventListener('pointerdown', function (e) {
+        canvas.focus();
+        if (!cPointer) return;
+        var rect = canvas.getBoundingClientRect();
+        cPointer(e.clientX - rect.left, e.clientY - rect.top, 1);
+      });
+
+      canvas.addEventListener('pointerup', function (e) {
+        if (!cPointer) return;
+        var rect = canvas.getBoundingClientRect();
+        cPointer(e.clientX - rect.left, e.clientY - rect.top, 2);
+      });
+
+      window.addEventListener('resize', syncCanvasSize);
+
+      function rafLoop(ts) {
+        if (lastTs === 0) lastTs = ts;
+        var dt = (ts - lastTs) / 1000.0;
+        lastTs = ts;
+        if (cFrame) {
+          cFrame(dt);
+        }
+        window.requestAnimationFrame(rafLoop);
+      }
+
+      PoppyTroppyWasm().then(function (instance) {
+        mod = instance;
+        cInit = mod.cwrap('popc_init', 'number', ['number', 'number']);
+        cResize = mod.cwrap('popc_resize', null, ['number', 'number']);
+        cLoadBundle = mod.cwrap('popc_load_bundle', 'number', ['string', 'string', 'number', 'number']);
+        cFrame = mod.cwrap('popc_frame', null, ['number']);
+        cKey = mod.cwrap('popc_key', null, ['number', 'number']);
+        cPointer = mod.cwrap('popc_pointer', null, ['number', 'number', 'number']);
+
+        syncCanvasSize();
+        cInit(canvas.width, canvas.height);
+
+        var initial = (sceneSelect ? sceneSelect.value : 'hub/homeHub').split('/');
+        loadScene(initial[0], initial[1]);
+        window.requestAnimationFrame(rafLoop);
+      }).catch(function (err) {
+        showToast('WASM init error: ' + err.message);
+      });
+    })();
+  </script>
+</body>
+</html>

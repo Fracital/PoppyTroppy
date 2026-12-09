@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build and E2E test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc make libsqlite3-dev
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: loader/package-lock.json
+
+      - name: Build server (poppytroppy-server)
+        run: make -C server
+
+      - name: Build C11 native client (poppytroppy-client)
+        run: make -C client-c
+
+      - name: Build C11 headless client (poppytroppy-headless)
+        run: make -C client-c/headless
+
+      - name: Build and typecheck loader
+        working-directory: loader
+        run: |
+          npm ci
+          npm run build
+          if [ -f tsconfig.json ]; then
+            npx --yes --package=typescript tsc --noEmit --strict
+          else
+            npx --yes --package=typescript tsc --noEmit --strict \
+              --target es2020 \
+              --module esnext \
+              --moduleResolution bundler \
+              --lib es2020,dom \
+              src/*.ts src/mods/*.ts
+          fi
+
+      - name: Run headless E2E integration test (HTTP + SFS2X WebSocket)
+        run: |
+          set -euo pipefail
+          DB_PATH="/tmp/poppytroppy-ci.db"
+          LOG_PATH="/tmp/poppytroppy-server-ci.log"
+          PORT=18788
+          rm -f "${DB_PATH}" "${DB_PATH}-wal" "${DB_PATH}-shm" "${LOG_PATH}"
+
+          ./server/poppytroppy-server \
+            --listen "127.0.0.1:${PORT}" \
+            --db "${DB_PATH}" \
+            > "${LOG_PATH}" 2>&1 &
+          SERVER_PID=$!
+
+          cleanup() {
+            kill "${SERVER_PID}" 2>/dev/null || true
+            wait "${SERVER_PID}" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          for _ in $(seq 1 50); do
+            if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
+              echo "poppytroppy-server exited early:"
+              cat "${LOG_PATH}"
+              exit 1
+            fi
+            if bash -c "exec 3<>/dev/tcp/127.0.0.1/${PORT}" 2>/dev/null; then
+              break
+            fi
+            sleep 0.1
+          done
+
+          if ! ./client-c/headless/poppytroppy-headless --host 127.0.0.1 --port "${PORT}"; then
+            echo "Headless E2E test failed. Server log:"
+            cat "${LOG_PATH}"
+            exit 1
+          fi
+
+      - name: Upload CI build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: poppytroppy-build-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            server/poppytroppy-server
+            client-c/poppytroppy-client
+            client-c/headless/poppytroppy-headless
+            loader/dist

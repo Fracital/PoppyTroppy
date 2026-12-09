@@ -1,0 +1,22 @@
+[Unit]
+Description=Poppytroppy Poptropica C API Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=poppytroppy
+Group=poppytroppy
+StateDirectory=poppytroppy
+ExecStart=/opt/poppytroppy/poppytroppy-server --listen 0.0.0.0:8788 --db /var/lib/poppytroppy/poppytroppy.db --snapshots /opt/poppytroppy/snapshots
+Restart=on-failure
+RestartSec=2s
+MemoryMax=128M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/poppytroppy
+
+[Install]
+WantedBy=multi-user.target

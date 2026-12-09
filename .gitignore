@@ -1,0 +1,35 @@
+# Archived game assets and unpacked dumps (stored separately in Fracital/Poptropica)
+archive/
+unpacked/
+assets-repo/
+
+# Proprietary game bundles and media (never commit to Fracital/PoppyTroppy)
+Poptropica.js
+**/Poptropica.js
+sfs2x-api.js
+**/sfs2x-api.js
+campaigncmg.js
+**/campaigncmg.js
+*.swf
+*.zip
+
+# Node / loader build outputs
+**/node_modules/
+loader/dist/
+client-c/wasm/dist/
+
+# C11 build artifacts
+server/poppytroppy-server
+client-c/poppytroppy-client
+client-c/headless/poppytroppy-headless
+*.o
+
+# SQLite databases and WAL/SHM sidecars
+*.db
+*.db-wal
+*.db-shm
+
+# Editor and OS scratch files
+.DS_Store
+*.swp
+*~

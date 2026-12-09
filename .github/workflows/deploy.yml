@@ -1,0 +1,130 @@
+name: Deploy
+
+# Push to main (or manual dispatch): pulls game assets from Fracital/Poptropica,
+# builds poppytroppy-server and loader/dist, deploys the backend binary to fg,
+# and rsyncs assets + loader/dist to edge:/srv/static/pages.eli.gift/pop/.
+#
+# Required secrets:
+#   FG_SSH_KEY, FG_HOST, FG_KNOWN_HOSTS (optional: FG_USER, FG_PORT)
+#   EDGE_SSH_KEY, EDGE_HOST, EDGE_KNOWN_HOSTS (optional: EDGE_USER, EDGE_PORT)
+# Optional secret:
+#   ASSETS_REPO_TOKEN (only needed if Fracital/Poptropica is private)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-poppytroppy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Build and deploy
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build and deploy tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc make libsqlite3-dev rsync openssh-client
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: loader/package-lock.json
+
+      - name: Fetch game assets from Fracital/Poptropica
+        env:
+          ASSETS_REPO_TOKEN: ${{ secrets.ASSETS_REPO_TOKEN }}
+        run: |
+          if [ -n "${ASSETS_REPO_TOKEN:-}" ]; then
+            POPPYTROPPY_ASSETS_REPO="https://x-access-token:${ASSETS_REPO_TOKEN}@github.com/Fracital/Poptropica.git" \
+              ./scripts/fetch-assets.sh ./assets-repo
+          else
+            ./scripts/fetch-assets.sh ./assets-repo
+          fi
+
+      - name: Build server (poppytroppy-server)
+        run: make -C server
+
+      - name: Build loader (loader/dist)
+        working-directory: loader
+        run: |
+          npm ci
+          npm run build
+
+      - name: Stage static bundle (assets + loader/dist)
+        run: |
+          set -euo pipefail
+          rm -rf deploy-web
+          mkdir -p deploy-web
+          rsync -a --exclude='.git' --exclude='.github' ./assets-repo/ ./deploy-web/
+          rsync -a ./loader/dist/ ./deploy-web/
+
+      - name: Configure SSH keys
+        env:
+          FG_SSH_KEY: ${{ secrets.FG_SSH_KEY }}
+          FG_KNOWN_HOSTS: ${{ secrets.FG_KNOWN_HOSTS }}
+          EDGE_SSH_KEY: ${{ secrets.EDGE_SSH_KEY }}
+          EDGE_KNOWN_HOSTS: ${{ secrets.EDGE_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "${HOME}/.ssh"
+          printf '%s\n' "${FG_SSH_KEY}" > "${HOME}/.ssh/id_fg"
+          printf '%s\n' "${EDGE_SSH_KEY}" > "${HOME}/.ssh/id_edge"
+          chmod 600 "${HOME}/.ssh/id_fg" "${HOME}/.ssh/id_edge"
+          {
+            printf '%s\n' "${FG_KNOWN_HOSTS}"
+            printf '%s\n' "${EDGE_KNOWN_HOSTS}"
+          } > "${HOME}/.ssh/known_hosts"
+          chmod 644 "${HOME}/.ssh/known_hosts"
+
+      - name: Deploy poppytroppy-server to fg
+        env:
+          FG_HOST: ${{ secrets.FG_HOST }}
+          FG_USER: ${{ secrets.FG_USER || 'root' }}
+          FG_PORT: ${{ secrets.FG_PORT || '22' }}
+        run: |
+          set -euo pipefail
+          SSH_OPTS="-i ${HOME}/.ssh/id_fg -p ${FG_PORT} -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${HOME}/.ssh/known_hosts"
+          ssh ${SSH_OPTS} "${FG_USER}@${FG_HOST}" "mkdir -p /opt/poppytroppy"
+          scp -i "${HOME}/.ssh/id_fg" -P "${FG_PORT}" \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="${HOME}/.ssh/known_hosts" \
+            server/poppytroppy-server "${FG_USER}@${FG_HOST}:/opt/poppytroppy/poppytroppy-server.new"
+          scp -i "${HOME}/.ssh/id_fg" -P "${FG_PORT}" \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="${HOME}/.ssh/known_hosts" \
+            server/deploy/poppytroppy.service "${FG_USER}@${FG_HOST}:/etc/systemd/system/poppytroppy.service"
+          ssh ${SSH_OPTS} "${FG_USER}@${FG_HOST}" \
+            "chmod 755 /opt/poppytroppy/poppytroppy-server.new && \
+             mv /opt/poppytroppy/poppytroppy-server.new /opt/poppytroppy/poppytroppy-server && \
+             systemctl daemon-reload && \
+             systemctl enable poppytroppy && \
+             systemctl restart poppytroppy && \
+             systemctl is-active --quiet poppytroppy"
+
+      - name: Sync static bundle to edge (/srv/static/pages.eli.gift/pop/)
+        env:
+          EDGE_HOST: ${{ secrets.EDGE_HOST }}
+          EDGE_USER: ${{ secrets.EDGE_USER || 'root' }}
+          EDGE_PORT: ${{ secrets.EDGE_PORT || '22' }}
+        run: |
+          set -euo pipefail
+          RSH="ssh -i ${HOME}/.ssh/id_edge -p ${EDGE_PORT} -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${HOME}/.ssh/known_hosts"
+          ${RSH} "${EDGE_USER}@${EDGE_HOST}" "mkdir -p /srv/static/pages.eli.gift/pop"
+          rsync -az --delete -e "${RSH}" \
+            ./deploy-web/ "${EDGE_USER}@${EDGE_HOST}:/srv/static/pages.eli.gift/pop/"
+
+      - name: Clean up SSH keys
+        if: always()
+        run: rm -rf "${HOME}/.ssh/id_fg" "${HOME}/.ssh/id_edge"

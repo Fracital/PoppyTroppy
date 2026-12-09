@@ -1,0 +1,12 @@
+{
+  "api_base": "/pop/api",
+  "asset_base": "/pop/",
+  "mods": {
+    "network-rewrite": true,
+    "uncapped-fps": true,
+    "canvas-perf": true,
+    "iframe-safety": true,
+    "audio-resilience": true,
+    "membership-unlock": true
+  }
+}
