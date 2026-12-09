@@ -1,4 +1,5 @@
 #include "pop_arena.h"
+#include "pop_avatar.h"
 #include "pop_dom.h"
 #include "pop_engine.h"
 #include "pop_gaf.h"
@@ -13,10 +14,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define POPC_SCENE_ARENA_BYTES (2u * 1024u * 1024u)
-#define POPC_GAF_ARENA_BYTES   (4u * 1024u * 1024u)
-#define POPC_MAX_DOORS         32
-#define POPC_MAX_GAF_LAYERS    7
+#define POPC_SCENE_ARENA_BYTES  (2u * 1024u * 1024u)
+#define POPC_GAF_ARENA_BYTES    (4u * 1024u * 1024u)
+#define POPC_AVATAR_ARENA_BYTES (2u * 1024u * 1024u)
+#define POPC_PART_ARENA_BYTES   (4u * 1024u * 1024u)
+#define POPC_MAX_DOORS          32
+#define POPC_MAX_GAF_LAYERS     7
+#define POPC_MAX_PART_GAFS      256
+#define POPC_MAX_QUICKPICK      16
 
 /* Layer draw order: 0..5 behind characters, 6 (foreground) in front. */
 enum {
@@ -29,22 +34,19 @@ enum {
     POPC_LAYER_FOREGROUND   = 6
 };
 
-typedef struct {
-    const char *name;
-    uint32_t skin_rgb;
-    uint32_t hair_rgb;
-    uint32_t shirt_rgb;
-    uint32_t pants_rgb;
-} popc_char_preset_t;
-
-static const popc_char_preset_t k_char_presets[6] = {
-    { "Blue Comet",   0xFAD7B0u, 0x3B2314u, 0x2493E0u, 0x1F2D45u },
-    { "Sunny Hopper", 0xF3C598u, 0xE6A832u, 0x67B314u, 0x2D3748u },
-    { "Violet Spark", 0xD99B6Cu, 0x1E1B2Eu, 0x7C4DFFu, 0x1E293Bu },
-    { "Coral Dash",   0xFDE0C6u, 0xB83B1Eu, 0xF05252u, 0x283548u },
-    { "Mint Breeze",  0x8D5524u, 0x181512u, 0x14B8A6u, 0x1F2937u },
-    { "Gold Pilot",   0xEAC096u, 0x5A3825u, 0xF59E0Bu, 0x2B3648u }
+/* Collision grid cell values (from bitmap_hits.gaf). */
+enum {
+    POPC_HIT_EMPTY    = 0,
+    POPC_HIT_PLATFORM = 1,
+    POPC_HIT_CLIMB    = 2,
+    POPC_HIT_WALL     = 3
 };
+
+typedef struct {
+    char key[80];
+    PopGafScene scene;
+    bool loaded;
+} popc_part_gaf_t;
 
 typedef struct {
     float x;
@@ -66,7 +68,7 @@ typedef struct {
     PopElem loading_overlay;
     PopElem loading_label;
     PopElem world_hud;
-    PopElem hud_location;
+    PopElem save_btn;
     PopElem map_modal;
     PopElem backpack_modal;
     PopElem menu_modal;
@@ -77,22 +79,46 @@ typedef struct {
 typedef struct {
     pop_arena_t scene_arena;
     pop_arena_t gaf_arena;
+    pop_arena_t avatar_arena;
+    pop_arena_t part_arena;
     bool arenas_ready;
+
+    PopRig rig;
+    PopAnimSet anims;
+    PopAvatarLook quickpick_looks[POPC_MAX_QUICKPICK];
+    size_t quickpick_count;
+
+    PopAvatarLook player_look;
+    PopAvatarLook npc_looks[POP_MAX_NPCS];
+    size_t npc_look_count;
+
+    popc_part_gaf_t part_gafs[POPC_MAX_PART_GAFS];
+    size_t part_gaf_count;
 
     pop_scene_t scene;
     bool scene_loaded;
     pop_engine_t eng;
     pop_render_state_t render;
 
+    /* Real bitmap_hits.gaf 1-byte-per-cell collision grid. */
+    uint8_t *hit_mask;
+    int hit_w;
+    int hit_h;
+    float hit_scale;
+    float scene_floor_y;
+
     PopGafScene gaf_layers[POPC_MAX_GAF_LAYERS];
     bool gaf_loaded[POPC_MAX_GAF_LAYERS];
 
     char island[64];
     char scene_name[64];
+    char scene_music[96];
     char player_name[64];
+    bool logged_in;
     int selected_char;
 
     PopScreenState screen;
+    PopScreenState login_return_screen;
     int active_modal; /* 0 = none, 1 = map, 2 = backpack, 3 = menu */
     PopCursorMode cursor_mode;
     popc_dom_refs_t dom;
@@ -114,11 +140,13 @@ typedef struct {
 
     float pointer_canvas_x;
     float pointer_canvas_y;
+    bool pointer_down;
     bool click_move_active;
     float click_target_x;
     float click_target_y;
 
-    float walk_phase;
+    float walk_time;
+    float jump_time;
     float sim_elapsed;
     double fps_accum_time;
     uint32_t fps_accum_frames;
@@ -126,14 +154,27 @@ typedef struct {
 } popc_state_t;
 
 static popc_state_t g;
+static char g_hit_table_json[4096];
 
 /* =========================================================================
- * EM_JS Canvas2D Bridge and Host Asset / Auth Requests
+ * EM_JS Canvas2D Bridge and Host Asset / Audio / Auth Requests
  * ========================================================================= */
 
 EM_JS(void, js_request_scene, (const char *island_ptr, const char *scene_ptr), {
     if (typeof window !== 'undefined' && typeof window.popcRequestScene === 'function') {
         window.popcRequestScene(UTF8ToString(island_ptr), UTF8ToString(scene_ptr));
+    }
+});
+
+EM_JS(void, js_request_avatar_part, (const char *slot_ptr, const char *part_ptr), {
+    if (typeof window !== 'undefined' && typeof window.popcRequestAvatarPart === 'function') {
+        window.popcRequestAvatarPart(UTF8ToString(slot_ptr), UTF8ToString(part_ptr));
+    }
+});
+
+EM_JS(void, js_play_music, (const char *rel_path_ptr), {
+    if (typeof window !== 'undefined' && typeof window.popcPlayMusic === 'function') {
+        window.popcPlayMusic(UTF8ToString(rel_path_ptr));
     }
 });
 
@@ -143,13 +184,24 @@ EM_JS(void, js_submit_login, (const char *user_ptr, const char *pass_ptr), {
     }
 });
 
-EM_JS(void, js_render_char_carousel, (int center_idx), {
+EM_JS(void, js_render_char_carousel, (int center_idx, int total_count), {
     if (typeof window !== 'undefined' && typeof window.popcRenderCharSlots === 'function') {
-        window.popcRenderCharSlots(center_idx);
+        window.popcRenderCharSlots(center_idx, total_count);
     }
 });
 
-EM_JS(void, js_begin_frame, (int w, int h, int is_world), {
+EM_JS(void, js_clear_carousel_slot, (int slot_idx), {
+    if (typeof document === 'undefined') return;
+    var c = document.getElementById('popCharCanvas' + slot_idx);
+    if (!c) return;
+    var ctx = c.getContext('2d');
+    if (ctx) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, c.width, c.height);
+    }
+});
+
+EM_JS(void, js_begin_frame, (int w, int h), {
     var canvas = typeof document !== 'undefined' ? document.getElementById('popcCanvas') : null;
     if (!canvas) return;
     var ctx = canvas.getContext('2d');
@@ -159,13 +211,8 @@ EM_JS(void, js_begin_frame, (int w, int h, int is_world), {
     ctx.globalAlpha = 1.0;
 
     var grad = ctx.createLinearGradient(0, 0, 0, h);
-    if (is_world) {
-        grad.addColorStop(0, '#29A8FA');
-        grad.addColorStop(1, '#A5E8FF');
-    } else {
-        grad.addColorStop(0, '#29A8FA');
-        grad.addColorStop(1, '#A5E8FF');
-    }
+    grad.addColorStop(0, '#29A8FA');
+    grad.addColorStop(1, '#A5E8FF');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 });
@@ -191,6 +238,125 @@ EM_JS(void, js_draw_gaf_sprite, (float a, float b, float c, float d, float tx, f
     } else {
         ctx.drawImage(atlas, sx, sy, sw, sh, -px * inv, -py * inv, sw * inv, sh * inv);
     }
+    ctx.restore();
+});
+
+EM_JS(void, js_draw_hit_gaf_sprite, (float a, float b, float c, float d, float tx, float ty,
+                                     float alpha, float sx, float sy, float sw, float sh,
+                                     float px, float py, float elem_scale, int is_rotated,
+                                     float grid_scale, float bounds_left, float bounds_top), {
+    if (typeof window === 'undefined') return;
+    var ctx = window.__popcHitCtx;
+    var atlas = window.__popcAtlas;
+    if (!ctx || !atlas || sw <= 0 || sh <= 0) return;
+
+    var inv = (elem_scale > 0.0001) ? (1.0 / elem_scale) : 1.0;
+    ctx.save();
+    ctx.globalAlpha = alpha < 0 ? 0 : (alpha > 1 ? 1 : alpha);
+    ctx.setTransform(grid_scale, 0, 0, grid_scale, -bounds_left * grid_scale, -bounds_top * grid_scale);
+    ctx.transform(a, b, c, d, tx, ty);
+    if (is_rotated) {
+        ctx.translate(-px * inv, -py * inv);
+        ctx.scale(inv, inv);
+        ctx.translate(0, sw);
+        ctx.rotate(-Math.PI * 0.5);
+        ctx.drawImage(atlas, sx, sy, sw, sh, 0, 0, sw, sh);
+    } else {
+        ctx.drawImage(atlas, sx, sy, sw, sh, -px * inv, -py * inv, sw * inv, sh * inv);
+    }
+    ctx.restore();
+});
+
+EM_JS(void, js_draw_avatar_shadow, (int target_slot, float sx, float sy, float scale), {
+    if (typeof window === 'undefined') return;
+    var ctx = (target_slot < 0)
+        ? window.__popcCtx
+        : ((typeof document !== 'undefined' && document.getElementById('popCharCanvas' + target_slot))
+            ? document.getElementById('popCharCanvas' + target_slot).getContext('2d') : null);
+    if (!ctx) return;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + 2 * scale, 48 * scale, 12 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+});
+
+EM_JS(void, js_draw_avatar_limb, (int target_slot, float ox, float oy, float scale, float flip_x,
+                                  float x0, float y0, float cx, float cy, float x1, float y1,
+                                  float line_width, int fill_rgb, int outline_rgb), {
+    if (typeof window === 'undefined') return;
+    var ctx = (target_slot < 0)
+        ? window.__popcCtx
+        : ((typeof document !== 'undefined' && document.getElementById('popCharCanvas' + target_slot))
+            ? document.getElementById('popCharCanvas' + target_slot).getContext('2d') : null);
+    if (!ctx) return;
+
+    function hex(rgb) {
+        return '#' + ((rgb >>> 0) & 0xFFFFFF).toString(16).padStart(6, '0');
+    }
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.translate(ox, oy);
+    ctx.scale(flip_x * scale, scale);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(cx, cy, x1, y1);
+    ctx.strokeStyle = hex(outline_rgb);
+    ctx.lineWidth = line_width + 4.5;
+    ctx.stroke();
+
+    ctx.strokeStyle = hex(fill_rgb);
+    ctx.lineWidth = line_width;
+    ctx.stroke();
+    ctx.restore();
+});
+
+EM_JS(void, js_draw_avatar_part_gaf, (int target_slot, const char *part_key_ptr,
+                                      float ox, float oy, float scale, float flip_x,
+                                      float jx, float jy, float rot_deg,
+                                      float a, float b, float c, float d, float tx, float ty,
+                                      float alpha, float sx, float sy, float sw, float sh,
+                                      float px, float py, float elem_scale, int is_rotated,
+                                      int tint_mode, int tint_rgb), {
+    if (typeof window === 'undefined' || typeof window.popcDrawAvatarPart !== 'function') return;
+    window.popcDrawAvatarPart(
+        target_slot, UTF8ToString(part_key_ptr),
+        ox, oy, scale, flip_x,
+        jx, jy, rot_deg,
+        a, b, c, d, tx, ty,
+        alpha, sx, sy, sw, sh,
+        px, py, elem_scale, is_rotated,
+        tint_mode, tint_rgb
+    );
+});
+
+EM_JS(void, js_draw_avatar_name, (float sx, float sy, const char *name_ptr), {
+    if (typeof window === 'undefined') return;
+    var ctx = window.__popcCtx;
+    if (!ctx) return;
+    var name = UTF8ToString(name_ptr);
+    if (!name) return;
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.font = '700 11px "BillyBold", "Montserrat", sans-serif';
+    var nw = ctx.measureText(name).width + 14;
+    ctx.fillStyle = 'rgba(15, 74, 156, 0.86)';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(sx - nw * 0.5, sy - 118, nw, 18, 9);
+    ctx.fill();
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(name, sx, sy - 105);
     ctx.restore();
 });
 
@@ -220,124 +386,6 @@ EM_JS(void, js_draw_door_label, (float sx, float sy, const char *label_ptr), {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#0f4a9c';
     ctx.fillText(label, sx, by + 14);
-    ctx.restore();
-});
-
-EM_JS(void, js_draw_poptropican, (float sx, float sy, int facing_left,
-                                  float walk_phase, int grounded, int is_player,
-                                  int skin_rgb, int hair_rgb, int shirt_rgb, int pants_rgb,
-                                  const char *name_ptr), {
-    if (typeof window === 'undefined') return;
-    var ctx = window.__popcCtx;
-    if (!ctx) return;
-    var name = UTF8ToString(name_ptr);
-    var dir = facing_left ? -1 : 1;
-
-    function hex(rgb) {
-        return '#' + ((rgb >>> 0) & 0xFFFFFF).toString(16).padStart(6, '0');
-    }
-    var skinCol = hex(skin_rgb);
-    var hairCol = hex(hair_rgb);
-    var shirtCol = hex(shirt_rgb);
-    var pantsCol = hex(pants_rgb);
-
-    var stride = grounded ? Math.sin(walk_phase) * 9 : 7;
-    var armSwing = grounded ? Math.sin(walk_phase + Math.PI) * 7 : -10;
-    var bob = grounded ? Math.abs(Math.sin(walk_phase)) * 2.5 : 0;
-
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-
-    /* Soft ground shadow. */
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
-    ctx.beginPath();
-    ctx.ellipse(sx, sy + 2, 17, 5, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    var y = sy - bob;
-
-    /* Legs. */
-    ctx.strokeStyle = pantsCol;
-    ctx.lineWidth = 5.5;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(sx - 4, y - 20);
-    ctx.lineTo(sx - 4 - stride, y - 2);
-    ctx.moveTo(sx + 4, y - 20);
-    ctx.lineTo(sx + 4 + stride, y - 2);
-    ctx.stroke();
-
-    /* Torso. */
-    ctx.fillStyle = shirtCol;
-    ctx.strokeStyle = '#101828';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(sx - 11, y - 42, 22, 24, 8);
-    ctx.fill();
-    ctx.stroke();
-
-    /* Arms. */
-    ctx.strokeStyle = skinCol;
-    ctx.lineWidth = 4.5;
-    ctx.beginPath();
-    ctx.moveTo(sx - 10, y - 36);
-    ctx.lineTo(sx - 13 - armSwing * 0.7, y - 22);
-    ctx.moveTo(sx + 10, y - 36);
-    ctx.lineTo(sx + 13 + armSwing * 0.7, y - 22);
-    ctx.stroke();
-
-    /* Classic oversized Poptropican head. */
-    ctx.fillStyle = skinCol;
-    ctx.strokeStyle = '#101828';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.arc(sx, y - 57, 16, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    /* Hair cap. */
-    ctx.fillStyle = hairCol;
-    ctx.beginPath();
-    ctx.arc(sx, y - 60, 16.4, Math.PI * 1.02, Math.PI * 1.98);
-    ctx.quadraticCurveTo(sx + dir * 7, y - 82, sx - dir * 5, y - 73);
-    ctx.closePath();
-    ctx.fill();
-
-    /* Eyes looking in facing direction. */
-    var eyeX = sx + dir * 5;
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.ellipse(eyeX - 3.5, y - 57, 3.4, 4.4, 0, 0, Math.PI * 2);
-    ctx.ellipse(eyeX + 3.8, y - 57, 3.4, 4.4, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#111111';
-    ctx.beginPath();
-    ctx.arc(eyeX - 3.5 + dir * 1.3, y - 57, 1.7, 0, Math.PI * 2);
-    ctx.arc(eyeX + 3.8 + dir * 1.3, y - 57, 1.7, 0, Math.PI * 2);
-    ctx.fill();
-
-    /* Smile. */
-    ctx.strokeStyle = '#111111';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(sx + dir * 4, y - 50, 3.8, 0.15 * Math.PI, 0.85 * Math.PI);
-    ctx.stroke();
-
-    if (is_player && name.length > 0) {
-        ctx.font = '700 11px "BillyBold", "Montserrat", sans-serif';
-        var nw = ctx.measureText(name).width + 14;
-        ctx.fillStyle = 'rgba(15, 74, 156, 0.86)';
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.roundRect(sx - nw * 0.5, y - 96, nw, 18, 9);
-        ctx.fill();
-        ctx.stroke();
-        ctx.textAlign = 'center';
-        ctx.fillStyle = '#ffffff';
-        ctx.fillText(name, sx, y - 83);
-    }
     ctx.restore();
 });
 
@@ -407,6 +455,243 @@ static bool parse_door_target(const char *raw, char *out_island, size_t island_c
     return true;
 }
 
+static void init_default_quickpick_looks(void) {
+    g.quickpick_count = 1;
+    pop_avatar_look_init_defaults(&g.quickpick_looks[0]);
+    snprintf(g.quickpick_looks[0].id, sizeof(g.quickpick_looks[0].id), "Poptropican");
+    g.player_look = g.quickpick_looks[0];
+}
+
+static const popc_part_gaf_t *find_part_gaf(const char *key) {
+    for (size_t i = 0; i < g.part_gaf_count; i++) {
+        if (g.part_gafs[i].loaded && strcmp(g.part_gafs[i].key, key) == 0) {
+            return &g.part_gafs[i];
+        }
+    }
+    return NULL;
+}
+
+static void draw_avatar_instance(int target_slot, float sx, float sy, float scale,
+                                 bool facing_left, PopAnimId anim_id, float anim_time,
+                                 const PopAvatarLook *look, const char *name_label) {
+    if (!look) return;
+
+    PopAnimPose pose;
+    pop_anim_sample(&g.rig, &g.anims, anim_id, anim_time, &pose);
+
+    PopAvatarDrawCmd cmds[POP_AVATAR_MAX_CMDS];
+    size_t cmd_count = pop_avatar_emit_draw_order(&g.rig, &pose, look, cmds, POP_AVATAR_MAX_CMDS);
+
+    if (target_slot < 0) {
+        js_draw_avatar_shadow(target_slot, sx, sy, scale);
+    }
+
+    /* Rig y = edge_bottom (100) sits at ground point sy. Default rig faces left (-X). */
+    float ox = sx;
+    float oy = sy - g.rig.edge_bottom * scale;
+    float flip_x = facing_left ? 1.0f : -1.0f;
+
+    for (size_t i = 0; i < cmd_count; i++) {
+        const PopAvatarDrawCmd *cmd = &cmds[i];
+        if (cmd->kind == POP_DRAW_LIMB) {
+            js_draw_avatar_limb(
+                target_slot, ox, oy, scale, flip_x,
+                cmd->x0, cmd->y0, cmd->cx, cmd->cy, cmd->x1, cmd->y1,
+                cmd->line_width, (int)cmd->tint_rgb, (int)cmd->outline_rgb
+            );
+            continue;
+        }
+
+        const char *folder = pop_avatar_slot_folder(cmd->slot);
+        if (!folder[0] || !cmd->part_name[0]) continue;
+
+        char key[80];
+        snprintf(key, sizeof(key), "%s/%s", folder, cmd->part_name);
+        const popc_part_gaf_t *part = find_part_gaf(key);
+        if (!part) {
+            js_request_avatar_part(folder, cmd->part_name);
+            /* If an optional mouth failed, try mouth/1 fallback if already cached. */
+            if (cmd->slot == POP_SLOT_MOUTH && strcmp(cmd->part_name, "1") != 0) {
+                part = find_part_gaf("mouth/1");
+                if (part) {
+                    snprintf(key, sizeof(key), "mouth/1");
+                }
+            }
+            if (!part) continue;
+        }
+
+        const PopGafScene *S = &part->scene;
+        for (size_t p_i = 0; p_i < S->placement_count; p_i++) {
+            const PopGafPlacement *p = &S->placements[p_i];
+            if (p->element_index < 0 || (size_t)p->element_index >= S->element_count) {
+                continue;
+            }
+            const PopGafAtlasElement *el = &S->elements[p->element_index];
+            js_draw_avatar_part_gaf(
+                target_slot, key,
+                ox, oy, scale, flip_x,
+                cmd->x, cmd->y, cmd->rot_deg,
+                p->a, p->b, p->c, p->d, p->tx, p->ty,
+                p->alpha, el->x, el->y, el->w, el->h,
+                el->pivot_x, el->pivot_y, el->scale,
+                el->is_rotated ? 1 : 0,
+                (int)cmd->tint_mode, (int)cmd->tint_rgb
+            );
+        }
+    }
+
+    if (target_slot < 0 && name_label && name_label[0]) {
+        js_draw_avatar_name(sx, sy, name_label);
+    }
+}
+
+/* =========================================================================
+ * Collision Grid (bitmap_hits.gaf) and Camera Helpers
+ * ========================================================================= */
+
+static uint8_t hit_mask_sample(float wx, float wy) {
+    if (!g.hit_mask || g.hit_w <= 0 || g.hit_h <= 0 || g.hit_scale <= 0.0f) {
+        return POPC_HIT_EMPTY;
+    }
+    int gx = (int)floorf((wx - g.scene.bounds.left) * g.hit_scale);
+    int gy = (int)floorf((wy - g.scene.bounds.top) * g.hit_scale);
+    if (gx < 0 || gy < 0 || gx >= g.hit_w || gy >= g.hit_h) {
+        return POPC_HIT_EMPTY;
+    }
+    return g.hit_mask[(size_t)gy * (size_t)g.hit_w + (size_t)gx];
+}
+
+static bool find_platform_below(float wx, float start_y, float max_y, float *out_y) {
+    if (!g.hit_mask || g.hit_w <= 0 || g.hit_h <= 0) {
+        return false;
+    }
+    float step = 1.0f / (g.hit_scale > 0.01f ? g.hit_scale : 0.25f);
+    if (step < 2.0f) step = 2.0f;
+    bool prev_solid = (hit_mask_sample(wx, start_y - step) == POPC_HIT_PLATFORM);
+    for (float y = start_y; y <= max_y; y += step) {
+        bool cur_solid = (hit_mask_sample(wx, y) == POPC_HIT_PLATFORM);
+        if (cur_solid && !prev_solid) {
+            *out_y = y;
+            return true;
+        }
+        prev_solid = cur_solid;
+    }
+    return false;
+}
+
+static void snap_camera_to_player(void) {
+    if (!g.scene_loaded) return;
+    pop_camera_t *cam = &g.eng.camera;
+    const pop_rect_t *lim = &g.scene.camera_limits;
+    cam->x = g.eng.player.x - cam->view_w * 0.5f;
+    cam->y = g.eng.player.y - cam->view_h * 0.65f;
+    float max_x = lim->right - cam->view_w;
+    float max_y = lim->bottom - cam->view_h;
+    if (max_x < lim->left) max_x = lim->left;
+    if (max_y < lim->top) max_y = lim->top;
+    if (cam->x < lim->left) cam->x = lim->left;
+    if (cam->x > max_x) cam->x = max_x;
+    if (cam->y < lim->top) cam->y = lim->top;
+    if (cam->y > max_y) cam->y = max_y;
+    cam->prev_x = cam->x;
+    cam->prev_y = cam->y;
+}
+
+static void resolve_player_hit_mask(float prev_x, float prev_y) {
+    pop_body_t *pl = &g.eng.player;
+    float left = g.scene.bounds.left + 20.0f;
+    float right = g.scene.bounds.right - 20.0f;
+    if (right > left) {
+        if (pl->x < left) { pl->x = left; pl->vx = 0.0f; }
+        if (pl->x > right) { pl->x = right; pl->vx = 0.0f; }
+    }
+
+    if (g.hit_mask && g.hit_w > 0 && g.hit_h > 0) {
+        /* Wall collision at torso height. */
+        if (hit_mask_sample(pl->x, pl->y - 34.0f) == POPC_HIT_WALL) {
+            pl->x = prev_x;
+            pl->vx = 0.0f;
+        }
+
+        /* Climbable surface check (ropes / ladders). */
+        if (hit_mask_sample(pl->x, pl->y - 30.0f) == POPC_HIT_CLIMB) {
+            if (g.key_up) {
+                pl->vy = -210.0f;
+                pl->y = prev_y - 3.5f;
+                pl->grounded = true;
+            } else if (g.key_down) {
+                pl->vy = 210.0f;
+                pl->y = prev_y + 3.5f;
+                pl->grounded = true;
+            }
+        }
+
+        /* One-way platform landing when descending or walking across slopes. */
+        if (pl->vy >= 0.0f) {
+            float scan_top = prev_y - 12.0f;
+            float scan_bot = pl->y + 6.0f;
+            float land_y = 0.0f;
+            if (find_platform_below(pl->x, scan_top, scan_bot, &land_y)) {
+                pl->y = land_y;
+                pl->vy = 0.0f;
+                pl->grounded = true;
+            } else if (hit_mask_sample(pl->x, pl->y) == POPC_HIT_PLATFORM &&
+                       hit_mask_sample(pl->x, pl->y - 16.0f) != POPC_HIT_PLATFORM) {
+                /* Walking along a solid platform top: step smoothly up small slopes. */
+                float sy = pl->y;
+                while (sy > prev_y - 16.0f && hit_mask_sample(pl->x, sy - 2.0f) == POPC_HIT_PLATFORM) {
+                    sy -= 2.0f;
+                }
+                pl->y = sy;
+                pl->vy = 0.0f;
+                pl->grounded = true;
+            } else {
+                pl->grounded = false;
+            }
+        }
+    }
+
+    /* Safety baseGround floor so the player never drops off the bottom of any map. */
+    if (pl->y >= g.scene_floor_y) {
+        pl->y = g.scene_floor_y;
+        pl->vy = 0.0f;
+        pl->grounded = true;
+    }
+}
+
+static void parse_scene_music_from_xml(const char *xml, size_t len) {
+    g.scene_music[0] = '\0';
+    if (!xml || len == 0) return;
+    pop_xml_doc_t doc;
+    if (!pop_xml_parse(&g.scene_arena, xml, len, &doc) || !doc.root) {
+        return;
+    }
+    if (!pop_str_eq(doc.root->tag, "merged")) return;
+    for (const pop_xml_node_t *f = doc.root->first_child; f; f = f->next_sibling) {
+        if (!pop_str_eq(f->tag, "file")) continue;
+        pop_str_t fpath = { NULL, 0 };
+        if (!pop_xml_get_attr(f, "path", &fpath) || !pop_str_eq(fpath, "/sounds.xml")) {
+            continue;
+        }
+        const pop_xml_node_t *sounds = pop_xml_find_child(f, "sounds");
+        if (!sounds) break;
+        for (const pop_xml_node_t *snd = sounds->first_child; snd; snd = snd->next_sibling) {
+            if (!pop_str_eq(snd->tag, "sound")) continue;
+            pop_str_t stype = { NULL, 0 };
+            if (pop_xml_get_attr(snd, "type", &stype) && pop_str_eq(stype, "music")) {
+                pop_str_t asset = pop_str_trim(pop_xml_child_text(snd, "asset"));
+                if (asset.len > 0) {
+                    char fname[72];
+                    copy_pop_str(asset, fname, sizeof(fname));
+                    snprintf(g.scene_music, sizeof(g.scene_music), "music/%s", fname);
+                    return;
+                }
+            }
+        }
+        break;
+    }
+}
+
 static void bind_dom_handles(void) {
     g.dom.title_screen     = pop_dom_by_id("popTitleScreen");
     g.dom.login_modal      = pop_dom_by_id("popLoginModal");
@@ -416,7 +701,7 @@ static void bind_dom_handles(void) {
     g.dom.loading_overlay  = pop_dom_by_id("popLoadingOverlay");
     g.dom.loading_label    = pop_dom_by_id("popLoadingLabel");
     g.dom.world_hud        = pop_dom_by_id("popWorldHud");
-    g.dom.hud_location     = pop_dom_by_id("popHudLocation");
+    g.dom.save_btn         = pop_dom_by_id("popHudSaveBtn");
     g.dom.map_modal        = pop_dom_by_id("popMapModal");
     g.dom.backpack_modal   = pop_dom_by_id("popBackpackModal");
     g.dom.menu_modal       = pop_dom_by_id("popMenuModal");
@@ -432,11 +717,16 @@ static void set_cursor_if_changed(PopCursorMode mode) {
 }
 
 static void sync_ui_dom(void) {
-    bool show_title = (g.screen == POP_SCREEN_TITLE || g.screen == POP_SCREEN_LOGIN);
+    bool show_title = (g.screen == POP_SCREEN_TITLE ||
+                       (g.screen == POP_SCREEN_LOGIN && g.login_return_screen == POP_SCREEN_TITLE));
+    bool show_world_hud = (g.screen == POP_SCREEN_WORLD ||
+                           (g.screen == POP_SCREEN_LOGIN && g.login_return_screen == POP_SCREEN_WORLD));
+
     pop_dom_set_display(g.dom.title_screen,    show_title ? "flex" : "none");
     pop_dom_set_display(g.dom.login_modal,     g.screen == POP_SCREEN_LOGIN ? "flex" : "none");
     pop_dom_set_display(g.dom.loading_overlay, g.screen == POP_SCREEN_LOADING ? "flex" : "none");
-    pop_dom_set_display(g.dom.world_hud,       g.screen == POP_SCREEN_WORLD ? "flex" : "none");
+    pop_dom_set_display(g.dom.world_hud,       show_world_hud ? "block" : "none");
+    pop_dom_set_display(g.dom.save_btn,        (show_world_hud && !g.logged_in) ? "inline-flex" : "none");
 
     pop_dom_set_display(g.dom.map_modal,      (g.screen == POP_SCREEN_WORLD && g.active_modal == 1) ? "flex" : "none");
     pop_dom_set_display(g.dom.backpack_modal, (g.screen == POP_SCREEN_WORLD && g.active_modal == 2) ? "flex" : "none");
@@ -448,11 +738,11 @@ static void sync_ui_dom(void) {
         set_cursor_if_changed(POP_CURSOR_DEFAULT);
     }
 
-    char loc[140];
-    snprintf(loc, sizeof(loc), "%s / %s", g.island, g.scene_name);
-    pop_dom_set_text(g.dom.hud_location, loc);
     pop_dom_set_text(g.dom.menu_player_name, g.player_name);
-    pop_dom_set_text(g.dom.char_name_label, k_char_presets[g.selected_char].name);
+    if (g.quickpick_count > 0) {
+        int idx = g.selected_char % (int)g.quickpick_count;
+        pop_dom_set_text(g.dom.char_name_label, g.quickpick_looks[idx].id);
+    }
 }
 
 static void begin_scene_travel(const char *island, const char *scene_name) {
@@ -505,12 +795,12 @@ static void build_scene_doors(void) {
         float dy = D->y;
         if (fabsf(dx) < 1.0f && fabsf(dy) < 1.0f) {
             dx = (edge_door_idx % 2 == 0) ? (left + 110.0f) : (right - 110.0f);
-            dy = bottom;
+            dy = g.scene_floor_y;
             edge_door_idx++;
         } else {
             if (dx < left + 40.0f) dx = left + 40.0f;
             if (dx > right - 40.0f) dx = right - 40.0f;
-            if (dy > bottom || dy < top + 80.0f) dy = bottom;
+            if (dy > bottom || dy < top + 80.0f) dy = g.scene_floor_y;
         }
         V->x = dx;
         V->y = dy;
@@ -541,6 +831,26 @@ static void draw_gaf_layer(int slot, float cam_x, float cam_y) {
     }
 }
 
+static void render_carousel_avatars(void) {
+    if (g.quickpick_count == 0) return;
+    int total = (int)g.quickpick_count;
+    int center = ((g.selected_char % total) + total) % total;
+    int left = (center + total - 1) % total;
+    int right = (center + 1) % total;
+    int indices[3] = { left, center, right };
+
+    for (int s = 0; s < 3; s++) {
+        js_clear_carousel_slot(s);
+        float phase_off = (float)s * 0.45f;
+        /* Carousel canvas is 240x320: feet at y=265, scale=0.90 leaves room for tall hats/hair/capes. */
+        draw_avatar_instance(
+            s, 120.0f, 265.0f, 0.90f,
+            (s == 2), POP_ANIM_STAND, g.sim_elapsed + phase_off,
+            &g.quickpick_looks[indices[s]], NULL
+        );
+    }
+}
+
 /* =========================================================================
  * Exported WASM API
  * ========================================================================= */
@@ -549,14 +859,32 @@ EMSCRIPTEN_KEEPALIVE
 int popc_init(int view_w, int view_h) {
     if (!g.arenas_ready) {
         if (!pop_arena_init(&g.scene_arena, POPC_SCENE_ARENA_BYTES) ||
-            !pop_arena_init(&g.gaf_arena, POPC_GAF_ARENA_BYTES)) {
+            !pop_arena_init(&g.gaf_arena, POPC_GAF_ARENA_BYTES) ||
+            !pop_arena_init(&g.avatar_arena, POPC_AVATAR_ARENA_BYTES) ||
+            !pop_arena_init(&g.part_arena, POPC_PART_ARENA_BYTES)) {
             return 0;
         }
         g.arenas_ready = true;
     } else {
         pop_arena_reset(&g.scene_arena);
         pop_arena_reset(&g.gaf_arena);
+        pop_arena_reset(&g.avatar_arena);
+        pop_arena_reset(&g.part_arena);
     }
+
+    if (g.hit_mask) {
+        free(g.hit_mask);
+        g.hit_mask = NULL;
+    }
+    g.hit_w = 0;
+    g.hit_h = 0;
+    g.hit_scale = 0.25f;
+
+    pop_rig_init_defaults(&g.rig);
+    pop_anim_init_defaults(&g.avatar_arena, &g.anims);
+    init_default_quickpick_looks();
+    memset(g.part_gafs, 0, sizeof(g.part_gafs));
+    g.part_gaf_count = 0;
 
     g.view_w = view_w > 0 ? view_w : 960;
     g.view_h = view_h > 0 ? view_h : 540;
@@ -566,10 +894,12 @@ int popc_init(int view_w, int view_h) {
     g.nearest_door = -1;
     g.hovered_door = -1;
     g.selected_char = 0;
+    g.logged_in = false;
     snprintf(g.island, sizeof(g.island), "hub");
     snprintf(g.scene_name, sizeof(g.scene_name), "homeHub");
-    snprintf(g.player_name, sizeof(g.player_name), "%s", k_char_presets[0].name);
+    snprintf(g.player_name, sizeof(g.player_name), "%s", g.quickpick_looks[0].id);
     g.screen = POP_SCREEN_TITLE;
+    g.login_return_screen = POP_SCREEN_TITLE;
     g.active_modal = 0;
     g.cursor_mode = POP_CURSOR_DEFAULT;
     g.fps_display = 60.0f;
@@ -577,9 +907,10 @@ int popc_init(int view_w, int view_h) {
     g.fps_accum_frames = 0;
 
     bind_dom_handles();
-    js_render_char_carousel(g.selected_char);
+    js_render_char_carousel(g.selected_char, (int)g.quickpick_count);
     sync_ui_dom();
     pop_dom_set_cursor(POP_CURSOR_DEFAULT);
+    js_play_music("music/poptropica_menu_theme.mp3");
     return 1;
 }
 
@@ -591,7 +922,76 @@ void popc_resize(int view_w, int view_h) {
     if (g.scene_loaded) {
         g.eng.camera.view_w = (float)view_w;
         g.eng.camera.view_h = (float)view_h;
+        snap_camera_to_player();
     }
+}
+
+EMSCRIPTEN_KEEPALIVE
+int popc_load_rig_bundle(const uint8_t *xml_bytes, int xml_len) {
+    if (!g.arenas_ready || !xml_bytes || xml_len <= 0) return 0;
+    /* Use a temporary arena so avatar_arena keeps only parsed animation tracks. */
+    pop_arena_t tmp;
+    if (!pop_arena_init(&tmp, 256u * 1024u)) return 0;
+    bool ok = pop_rig_parse_bundle(&tmp, (const char *)xml_bytes, (size_t)xml_len, &g.rig);
+    pop_arena_destroy(&tmp);
+    return ok ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int popc_load_nav_bundle(const uint8_t *xml_bytes, int xml_len) {
+    if (!g.arenas_ready || !xml_bytes || xml_len <= 0) return 0;
+    pop_arena_reset(&g.avatar_arena);
+    pop_anim_init_defaults(&g.avatar_arena, &g.anims);
+    bool ok = pop_anim_parse_bundle(&g.avatar_arena, (const char *)xml_bytes, (size_t)xml_len, &g.anims);
+    return ok ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int popc_load_quickpick_npcs(const uint8_t *xml_bytes, int xml_len) {
+    if (!g.arenas_ready || !xml_bytes || xml_len <= 0) return 0;
+    pop_arena_t tmp;
+    if (!pop_arena_init(&tmp, 256u * 1024u)) return 0;
+    size_t n = pop_avatar_parse_npcs_xml(&tmp, (const char *)xml_bytes, (size_t)xml_len,
+                                         g.quickpick_looks, POPC_MAX_QUICKPICK);
+    pop_arena_destroy(&tmp);
+    if (n == 0) return 0;
+    g.quickpick_count = n;
+    g.selected_char = g.selected_char % (int)n;
+    g.player_look = g.quickpick_looks[g.selected_char];
+    if (!g.logged_in) {
+        snprintf(g.player_name, sizeof(g.player_name), "%s", g.player_look.id);
+    }
+    js_render_char_carousel(g.selected_char, (int)g.quickpick_count);
+    sync_ui_dom();
+    return (int)n;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int popc_load_part_gaf(const char *slot, const char *part_name,
+                       const uint8_t *payload, int payload_len) {
+    if (!g.arenas_ready || !slot || !part_name || !payload || payload_len <= 0) {
+        return -1;
+    }
+    char key[80];
+    snprintf(key, sizeof(key), "%s/%s", slot, part_name);
+    for (size_t i = 0; i < g.part_gaf_count; i++) {
+        if (strcmp(g.part_gafs[i].key, key) == 0) {
+            return (int)g.part_gafs[i].scene.placement_count;
+        }
+    }
+    if (g.part_gaf_count >= POPC_MAX_PART_GAFS) {
+        return -1;
+    }
+
+    PopGafScene parsed;
+    if (!pop_gaf_parse(&g.part_arena, payload, (size_t)payload_len, &parsed)) {
+        return -1;
+    }
+    popc_part_gaf_t *entry = &g.part_gafs[g.part_gaf_count++];
+    snprintf(entry->key, sizeof(entry->key), "%s", key);
+    entry->scene = parsed;
+    entry->loaded = true;
+    return (int)parsed.placement_count;
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -616,19 +1016,155 @@ int popc_load_bundle(const char *island, const char *scene_name,
     memset(&g.scene, 0, sizeof(g.scene));
     memset(g.gaf_layers, 0, sizeof(g.gaf_layers));
     memset(g.gaf_loaded, 0, sizeof(g.gaf_loaded));
+    if (g.hit_mask) {
+        free(g.hit_mask);
+        g.hit_mask = NULL;
+    }
+    g.hit_w = 0;
+    g.hit_h = 0;
 
     if (!pop_scene_load_bundle(&g.scene_arena, "/scene.bundle.xml", &g.scene)) {
         g.scene_loaded = false;
         return 0;
     }
 
+    /* Parse full NPC looks and scene background music from the same bundle XML. */
+    g.npc_look_count = pop_avatar_parse_npcs_xml(
+        &g.scene_arena, (const char *)xml_bytes, (size_t)xml_len,
+        g.npc_looks, POP_MAX_NPCS
+    );
+    parse_scene_music_from_xml((const char *)xml_bytes, (size_t)xml_len);
+
+    /* Ensure player spawn is clamped cleanly inside scene bounds. */
+    float left = g.scene.bounds.left;
+    float right = g.scene.bounds.right;
+    float top = g.scene.bounds.top;
+    float bottom = g.scene.bounds.bottom;
+    if (g.scene.player_spawn_x <= left + 1.0f || g.scene.player_spawn_x >= right - 1.0f) {
+        g.scene.player_spawn_x = (left + right) * 0.5f;
+    }
+    if (g.scene.player_spawn_y <= top + 40.0f || g.scene.player_spawn_y >= bottom) {
+        g.scene.player_spawn_y = bottom - 40.0f;
+    }
+    g.scene_floor_y = (g.scene.player_spawn_y > top + 80.0f && g.scene.player_spawn_y < bottom - 10.0f)
+        ? g.scene.player_spawn_y
+        : (bottom - 40.0f);
+
+    /* Hide off-ground tutorial strip below y=870 in homeHub. */
+    if (strcmp(g.scene_name, "homeHub") == 0 && g.scene.camera_limits.bottom > 870.0f) {
+        g.scene.camera_limits.bottom = 870.0f;
+    }
+
     pop_engine_init(&g.eng, &g.scene, (float)g.view_w, (float)g.view_h);
     build_scene_doors();
 
     g.scene_loaded = true;
+    snap_camera_to_player();
     g.click_move_active = false;
-    g.walk_phase = 0.0f;
+    g.walk_time = 0.0f;
+    g.jump_time = 0.0f;
     pop_engine_sample_render(&g.eng, &g.render);
+    return 1;
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *popc_get_hit_table_json(void) {
+    int pos = snprintf(
+        g_hit_table_json, sizeof(g_hit_table_json),
+        "{\"left\":%.1f,\"top\":%.1f,\"right\":%.1f,\"bottom\":%.1f,\"hits\":[",
+        g.scene.bounds.left, g.scene.bounds.top,
+        g.scene.bounds.right, g.scene.bounds.bottom
+    );
+    bool first = true;
+    for (size_t i = 0; i < g.scene.hit_count && pos < (int)sizeof(g_hit_table_json) - 64; i++) {
+        const pop_hit_t *H = &g.scene.hits[i];
+        if (!H->has_color) continue;
+        int kind = POPC_HIT_EMPTY;
+        if (H->is_platform || pop_str_eq(H->type, "platform") ||
+            pop_str_eq(H->type, "bounce") || pop_str_eq(H->type, "water")) {
+            kind = POPC_HIT_PLATFORM;
+        } else if (pop_str_eq(H->type, "climb")) {
+            kind = POPC_HIT_CLIMB;
+        } else if (pop_str_eq(H->type, "wall")) {
+            kind = POPC_HIT_WALL;
+        }
+        if (kind == POPC_HIT_EMPTY) continue;
+        pos += snprintf(
+            g_hit_table_json + pos, sizeof(g_hit_table_json) - (size_t)pos,
+            "%s{\"color\":%u,\"kind\":%d}",
+            first ? "" : ",", (unsigned)(H->color & 0xFFFFFFu), kind
+        );
+        first = false;
+    }
+    snprintf(g_hit_table_json + pos, sizeof(g_hit_table_json) - (size_t)pos, "]}");
+    return g_hit_table_json;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int popc_render_hit_gaf(const uint8_t *payload, int payload_len, float grid_scale) {
+    if (!g.arenas_ready || !payload || payload_len <= 0 || grid_scale <= 0.0f) {
+        return -1;
+    }
+    PopGafScene parsed;
+    if (!pop_gaf_parse(&g.gaf_arena, payload, (size_t)payload_len, &parsed)) {
+        return -1;
+    }
+    for (size_t i = 0; i < parsed.placement_count; i++) {
+        const PopGafPlacement *p = &parsed.placements[i];
+        if (p->element_index < 0 || (size_t)p->element_index >= parsed.element_count) {
+            continue;
+        }
+        const PopGafAtlasElement *el = &parsed.elements[p->element_index];
+        js_draw_hit_gaf_sprite(
+            p->a, p->b, p->c, p->d, p->tx, p->ty,
+            p->alpha, el->x, el->y, el->w, el->h,
+            el->pivot_x, el->pivot_y, el->scale,
+            el->is_rotated ? 1 : 0,
+            grid_scale, g.scene.bounds.left, g.scene.bounds.top
+        );
+    }
+    return (int)parsed.placement_count;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int popc_load_hit_mask(const uint8_t *cells, int w, int h, float scale) {
+    if (!cells || w <= 0 || h <= 0 || scale <= 0.0f) {
+        return 0;
+    }
+    size_t sz = (size_t)w * (size_t)h;
+    if (sz > 4u * 1024u * 1024u) {
+        return 0;
+    }
+    if (g.hit_mask) {
+        free(g.hit_mask);
+        g.hit_mask = NULL;
+    }
+    g.hit_mask = (uint8_t *)malloc(sz);
+    if (!g.hit_mask) {
+        return 0;
+    }
+    memcpy(g.hit_mask, cells, sz);
+    g.hit_w = w;
+    g.hit_h = h;
+    g.hit_scale = scale;
+
+    /* Snap player cleanly onto nearest real platform below spawn if floating. */
+    if (g.scene_loaded) {
+        float land_y = 0.0f;
+        if (find_platform_below(g.eng.player.x, g.eng.player.y - 32.0f,
+                                g.scene.bounds.bottom - 10.0f, &land_y)) {
+            g.eng.player.y = land_y;
+            g.eng.player.prev_y = land_y;
+            g.eng.player.vy = 0.0f;
+            g.eng.player.grounded = true;
+            g.scene_floor_y = g.scene.bounds.bottom - 40.0f;
+            if (land_y > g.scene_floor_y) {
+                g.scene_floor_y = land_y;
+            }
+        }
+        snap_camera_to_player();
+        pop_engine_sample_render(&g.eng, &g.render);
+    }
     return 1;
 }
 
@@ -652,8 +1188,12 @@ void popc_scene_ready(void) {
     if (!g.scene_loaded) return;
     g.screen = POP_SCREEN_WORLD;
     g.active_modal = 0;
+    snap_camera_to_player();
     sync_ui_dom();
     set_cursor_if_changed(POP_CURSOR_DEFAULT);
+    if (g.scene_music[0]) {
+        js_play_music(g.scene_music);
+    }
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -667,6 +1207,7 @@ void popc_login_result(int ok, const char *username, const char *island,
         return;
     }
     pop_dom_set_text(g.dom.login_err, "");
+    g.logged_in = true;
     if (username && username[0]) {
         snprintf(g.player_name, sizeof(g.player_name), "%s", username);
     }
@@ -677,14 +1218,21 @@ void popc_login_result(int ok, const char *username, const char *island,
 
 EMSCRIPTEN_KEEPALIVE
 void popc_ui_event(int event_id) {
+    int total = g.quickpick_count > 0 ? (int)g.quickpick_count : 1;
     switch ((PopUiEvent)event_id) {
         case POP_UI_PLAY_NOW:
-            snprintf(g.player_name, sizeof(g.player_name), "%s",
-                     k_char_presets[g.selected_char].name);
+            if (g.quickpick_count > 0) {
+                g.player_look = g.quickpick_looks[g.selected_char % total];
+                if (!g.logged_in) {
+                    snprintf(g.player_name, sizeof(g.player_name), "%s", g.player_look.id);
+                }
+            }
             begin_scene_travel("hub", "homeHub");
             break;
 
         case POP_UI_OPEN_LOGIN:
+            g.login_return_screen = (g.screen == POP_SCREEN_WORLD) ? POP_SCREEN_WORLD : POP_SCREEN_TITLE;
+            g.active_modal = 0;
             pop_dom_set_text(g.dom.login_err, "");
             g.screen = POP_SCREEN_LOGIN;
             sync_ui_dom();
@@ -692,7 +1240,7 @@ void popc_ui_event(int event_id) {
             break;
 
         case POP_UI_CLOSE_LOGIN:
-            g.screen = POP_SCREEN_TITLE;
+            g.screen = g.login_return_screen;
             sync_ui_dom();
             break;
 
@@ -712,31 +1260,20 @@ void popc_ui_event(int event_id) {
         }
 
         case POP_UI_CHAR_PREV:
-            g.selected_char = (g.selected_char + 5) % 6;
-            js_render_char_carousel(g.selected_char);
+        case POP_UI_CHAR_PICK_0:
+            g.selected_char = (g.selected_char + total - 1) % total;
+            js_render_char_carousel(g.selected_char, total);
             sync_ui_dom();
             break;
 
         case POP_UI_CHAR_NEXT:
-            g.selected_char = (g.selected_char + 1) % 6;
-            js_render_char_carousel(g.selected_char);
-            sync_ui_dom();
-            break;
-
-        case POP_UI_CHAR_PICK_0:
-            g.selected_char = (g.selected_char + 5) % 6;
-            js_render_char_carousel(g.selected_char);
+        case POP_UI_CHAR_PICK_2:
+            g.selected_char = (g.selected_char + 1) % total;
+            js_render_char_carousel(g.selected_char, total);
             sync_ui_dom();
             break;
 
         case POP_UI_CHAR_PICK_1:
-            /* Center character already selected. */
-            break;
-
-        case POP_UI_CHAR_PICK_2:
-            g.selected_char = (g.selected_char + 1) % 6;
-            js_render_char_carousel(g.selected_char);
-            sync_ui_dom();
             break;
 
         case POP_UI_HUD_MAP:
@@ -772,6 +1309,7 @@ void popc_ui_event(int event_id) {
             g.active_modal = 0;
             g.screen = POP_SCREEN_TITLE;
             sync_ui_dom();
+            js_play_music("music/poptropica_menu_theme.mp3");
             break;
 
         default:
@@ -861,10 +1399,16 @@ void popc_pointer(float canvas_x, float canvas_y, int event_type) {
                                g.doors[g.hovered_door].target_scene);
             return;
         }
+        g.pointer_down = true;
         g.click_move_active = true;
         g.click_target_x = world_x;
         g.click_target_y = world_y;
         set_cursor_if_changed(POP_CURSOR_TARGET);
+    } else if (event_type == 2) {
+        g.pointer_down = false;
+    } else if (g.pointer_down) {
+        g.click_target_x = world_x;
+        g.click_target_y = world_y;
     }
 }
 
@@ -883,8 +1427,15 @@ void popc_frame(double raw_dt) {
     }
     g.sim_elapsed += (float)raw_dt;
 
+    if (g.screen == POP_SCREEN_TITLE ||
+        (g.screen == POP_SCREEN_LOGIN && g.login_return_screen == POP_SCREEN_TITLE)) {
+        js_begin_frame(g.view_w, g.view_h);
+        render_carousel_avatars();
+        return;
+    }
+
     if (g.screen != POP_SCREEN_WORLD || !g.scene_loaded) {
-        js_begin_frame(g.view_w, g.view_h, 0);
+        js_begin_frame(g.view_w, g.view_h);
         return;
     }
 
@@ -897,14 +1448,36 @@ void popc_frame(double raw_dt) {
         if (g.key_left) input.move_x -= 1.0f;
         if (g.key_right) input.move_x += 1.0f;
 
-        if (g.click_move_active && fabsf(input.move_x) < 0.01f) {
+        if (g.pointer_down && fabsf(input.move_x) < 0.01f) {
+            float wx = g.pointer_canvas_x + g.render.camera_x;
+            float wy = g.pointer_canvas_y + g.render.camera_y;
+            float dx = wx - g.eng.player.x;
+            float dy = wy - g.eng.player.y;
+            float adx = fabsf(dx);
+            if (adx > 140.0f) {
+                input.move_x = (dx > 0.0f) ? 1.0f : -1.0f;
+            } else if (adx >= 35.0f) {
+                input.move_x = (dx > 0.0f) ? 0.55f : -0.55f;
+            }
+            if (dy < -65.0f && g.eng.player.grounded) {
+                input.jump = true;
+                if (adx >= 18.0f) {
+                    float arc = dx / 140.0f;
+                    if (arc < -1.0f) arc = -1.0f;
+                    if (arc > 1.0f) arc = 1.0f;
+                    input.move_x = arc;
+                }
+            }
+        } else if (g.click_move_active && fabsf(input.move_x) < 0.01f) {
             float dx = g.click_target_x - g.eng.player.x;
-            if (fabsf(dx) < 16.0f) {
+            float adx = fabsf(dx);
+            if (adx < 24.0f) {
                 g.click_move_active = false;
                 if (g.hovered_door < 0) set_cursor_if_changed(POP_CURSOR_DEFAULT);
             } else {
-                input.move_x = (dx > 0.0f) ? 1.0f : -1.0f;
-                if (g.click_target_y < g.eng.player.y - 72.0f && g.eng.player.grounded) {
+                input.move_x = (adx > 140.0f) ? ((dx > 0.0f) ? 1.0f : -1.0f)
+                                              : ((dx > 0.0f) ? 0.55f : -0.55f);
+                if (g.click_target_y < g.eng.player.y - 65.0f && g.eng.player.grounded) {
                     input.jump = true;
                 }
             }
@@ -914,12 +1487,43 @@ void popc_frame(double raw_dt) {
     double rem = raw_dt;
     while (rem > 0.0) {
         double slice = rem > POP_FIXED_DT ? POP_FIXED_DT : rem;
+        float prev_x = g.eng.player.x;
+        float prev_y = g.eng.player.y;
+        float prev_cam_x = g.eng.camera.x;
+        float prev_cam_y = g.eng.camera.y;
         uint32_t ticks = pop_engine_step(&g.eng, slice, &input);
         if (ticks > 0) {
-            if (fabsf(g.eng.player.vx) > 5.0f && g.eng.player.grounded) {
-                g.walk_phase += 0.28f;
+            resolve_player_hit_mask(prev_x, prev_y);
+
+            /* 1:1 Poptropica smooth camera lerp (0.16/tick) with subtle velocity look-ahead. */
+            float lookahead = g.eng.player.vx * 0.22f;
+            if (lookahead < -90.0f) lookahead = -90.0f;
+            if (lookahead > 90.0f) lookahead = 90.0f;
+            float target_cx = g.eng.player.x + lookahead - g.eng.camera.view_w * 0.5f;
+            float target_cy = g.eng.player.y - g.eng.camera.view_h * 0.65f;
+            g.eng.camera.prev_x = prev_cam_x;
+            g.eng.camera.prev_y = prev_cam_y;
+            g.eng.camera.x = prev_cam_x + (target_cx - prev_cam_x) * 0.16f;
+            g.eng.camera.y = prev_cam_y + (target_cy - prev_cam_y) * 0.16f;
+            const pop_rect_t *lim = &g.scene.camera_limits;
+            float max_cx = lim->right - g.eng.camera.view_w;
+            float max_cy = lim->bottom - g.eng.camera.view_h;
+            if (max_cx < lim->left) max_cx = lim->left;
+            if (max_cy < lim->top) max_cy = lim->top;
+            if (g.eng.camera.x < lim->left) g.eng.camera.x = lim->left;
+            if (g.eng.camera.x > max_cx) g.eng.camera.x = max_cx;
+            if (g.eng.camera.y < lim->top) g.eng.camera.y = lim->top;
+            if (g.eng.camera.y > max_cy) g.eng.camera.y = max_cy;
+
+            if (g.eng.player.grounded) {
+                g.jump_time = 0.0f;
+                if (fabsf(g.eng.player.vx) > 5.0f) {
+                    g.walk_time += (float)(POP_FIXED_DT * (double)ticks);
+                } else {
+                    g.walk_time = 0.0f;
+                }
             } else {
-                g.walk_phase *= 0.85f;
+                g.jump_time += (float)(POP_FIXED_DT * (double)ticks);
             }
             input.jump = false;
         }
@@ -943,7 +1547,7 @@ void popc_frame(double raw_dt) {
         }
     }
 
-    js_begin_frame(g.view_w, g.view_h, 1);
+    js_begin_frame(g.view_w, g.view_h);
 
     /* Real Poptropica GAF scene layers behind characters. */
     draw_gaf_layer(POPC_LAYER_BACKDROP, cam_x, cam_y);
@@ -953,7 +1557,7 @@ void popc_frame(double raw_dt) {
     draw_gaf_layer(POPC_LAYER_INTERACTIVE2, cam_x, cam_y);
     draw_gaf_layer(POPC_LAYER_INTERACTIVE3, cam_x, cam_y);
 
-    /* Scene NPCs. */
+    /* Scene NPCs rendered with real Poptropica rig + GAF parts. */
     for (size_t i = 0; i < g.render.npc_count && i < g.scene.npc_count; i++) {
         const pop_npc_t *N = &g.scene.npcs[i];
         if (fabsf(g.render.npc_x[i]) < 1.0f && fabsf(g.render.npc_y[i]) < 1.0f) continue;
@@ -971,24 +1575,33 @@ void popc_frame(double raw_dt) {
 
         float sx = g.render.npc_x[i] - cam_x;
         float sy = g.render.npc_y[i] - cam_y;
-        if (sx < -80.0f || sx > (float)g.view_w + 80.0f) continue;
+        if (sx < -100.0f || sx > (float)g.view_w + 100.0f) continue;
 
-        uint32_t skin = N->skin_color != 0u ? (N->skin_color & 0xFFFFFFu) : 0xF5CFA0u;
-        uint32_t hair = N->hair_color != 0u ? (N->hair_color & 0xFFFFFFu) : 0x4A3123u;
-        float npc_phase = (g.eng.npcs[i].range_x > 0.0f) ? (g.sim_elapsed * 6.5f) : 0.0f;
-        js_draw_poptropican(sx, sy, g.eng.npcs[i].body.facing_left ? 1 : 0,
-                            npc_phase, 1, 0, (int)skin, (int)hair, 0x64748B, 0x283244, "");
+        const PopAvatarLook *nlook = (i < g.npc_look_count) ? &g.npc_looks[i] : &g.quickpick_looks[0];
+        bool patrolling = (g.eng.npcs[i].range_x > 0.0f);
+        draw_avatar_instance(
+            -1, sx, sy, g.rig.scale,
+            g.eng.npcs[i].body.facing_left,
+            patrolling ? POP_ANIM_WALK : POP_ANIM_STAND,
+            g.sim_elapsed + (float)i * 0.37f,
+            nlook, NULL
+        );
     }
 
-    /* Playable Poptropican character. */
-    const popc_char_preset_t *preset = &k_char_presets[g.selected_char];
-    js_draw_poptropican(
-        g.render.player_x - cam_x, g.render.player_y - cam_y,
-        g.eng.player.facing_left ? 1 : 0, g.walk_phase,
-        g.eng.player.grounded ? 1 : 0, 1,
-        (int)preset->skin_rgb, (int)preset->hair_rgb,
-        (int)preset->shirt_rgb, (int)preset->pants_rgb,
-        g.player_name
+    /* Playable Poptropican character rendered with real Poptropica rig + GAF parts. */
+    PopAnimId pl_anim = POP_ANIM_STAND;
+    float pl_time = g.sim_elapsed;
+    if (!g.eng.player.grounded) {
+        pl_anim = POP_ANIM_JUMP;
+        pl_time = g.jump_time;
+    } else if (fabsf(g.eng.player.vx) > 5.0f) {
+        pl_anim = POP_ANIM_WALK;
+        pl_time = g.walk_time;
+    }
+    draw_avatar_instance(
+        -1, g.render.player_x - cam_x, g.render.player_y - cam_y, g.rig.scale,
+        g.eng.player.facing_left, pl_anim, pl_time,
+        &g.player_look, g.player_name
     );
 
     /* Real Poptropica foreground GAF layer on top of characters. */
@@ -1003,36 +1616,20 @@ void popc_frame(double raw_dt) {
 }
 
 EMSCRIPTEN_KEEPALIVE
-int popc_get_stats(char *out_buf, int buf_len) {
-    if (!out_buf || buf_len <= 0) return 0;
-
-    size_t gaf_layers = 0;
-    size_t gaf_elements = 0;
-    size_t gaf_placements = 0;
-    for (int i = 0; i < POPC_MAX_GAF_LAYERS; i++) {
-        if (g.gaf_loaded[i]) {
-            gaf_layers++;
-            gaf_elements += g.gaf_layers[i].element_count;
-            gaf_placements += g.gaf_layers[i].placement_count;
-        }
-    }
-
+int popc_get_stats(char *out_buf, int out_cap) {
+    if (!out_buf || out_cap <= 0) return 0;
     int n = snprintf(
-        out_buf, (size_t)buf_len,
-        "{\"fps\":%.1f,\"screen\":%d,\"ticks\":%llu,\"xmlNodes\":%zu,"
-        "\"gafLayers\":%zu,\"gafElements\":%zu,\"gafPlacements\":%zu,"
-        "\"island\":\"%s\",\"scene\":\"%s\",\"playerX\":%.1f,\"playerY\":%.1f}",
-        g.fps_display,
-        (int)g.screen,
-        (unsigned long long)g.eng.tick_count,
-        g.scene.xml_nodes_parsed,
-        gaf_layers,
-        gaf_elements,
-        gaf_placements,
-        g.island,
-        g.scene_name,
-        g.render.player_x,
-        g.render.player_y
+        out_buf, (size_t)out_cap,
+        "{\"island\":\"%s\",\"scene\":\"%s\",\"screen\":%d,"
+        "\"player_x\":%.1f,\"player_y\":%.1f,\"grounded\":%d,"
+        "\"camera_x\":%.1f,\"camera_y\":%.1f,\"floor_y\":%.1f,"
+        "\"hit_w\":%d,\"hit_h\":%d,\"quickpick_count\":%zu,"
+        "\"part_gafs\":%zu,\"npcs\":%zu,\"doors\":%zu,\"fps\":%.1f}",
+        g.island, g.scene_name, (int)g.screen,
+        g.render.player_x, g.render.player_y, g.eng.player.grounded ? 1 : 0,
+        g.render.camera_x, g.render.camera_y, g.scene_floor_y,
+        g.hit_w, g.hit_h, g.quickpick_count,
+        g.part_gaf_count, g.render.npc_count, g.door_count, g.fps_display
     );
     return n > 0 ? n : 0;
 }

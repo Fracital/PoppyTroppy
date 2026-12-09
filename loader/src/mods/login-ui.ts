@@ -22,7 +22,7 @@ declare global {
   }
 }
 
-const INTERCEPT_URL_RE = /(?:coolmathgames\.com|poptropica\.com\/login)/i;
+const INTERCEPT_URL_RE = /(?:coolmathgames\.com|poptropica\.com\/login|login-page\.html|\/haxe\/?$)/i;
 const STYLE_ID = 'pop-login-ui-styles';
 const ROOT_ID = 'pop-login-overlay';
 

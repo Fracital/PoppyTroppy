@@ -35,11 +35,22 @@ body {
   margin: 0;
   padding: 8px 0;
   overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
 }
 
 body:has(.doc-listing) {
   height: auto;
   overflow: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+input,
+textarea {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .wrapper {

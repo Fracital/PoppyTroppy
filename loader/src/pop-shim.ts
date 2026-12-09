@@ -1,6 +1,7 @@
 import { PopModRegistry, type PopModInfo, type PopRuntimeConfig } from './mod-api';
 import { audioResilienceMod } from './mods/audio-resilience';
 import { canvasPerfMod } from './mods/canvas-perf';
+import { hdTexturesMod } from './mods/hd-textures';
 import { iframeSafetyMod } from './mods/iframe-safety';
 import { loginUiMod } from './mods/login-ui';
 import { membershipUnlockMod } from './mods/membership-unlock';
@@ -33,6 +34,7 @@ declare global {
   registry.register(networkRewriteMod);
   registry.register(uncappedFpsMod);
   registry.register(canvasPerfMod);
+  registry.register(hdTexturesMod);
   registry.register(iframeSafetyMod);
   registry.register(audioResilienceMod);
   registry.register(membershipUnlockMod);
