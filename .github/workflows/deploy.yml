@@ -73,14 +73,19 @@ jobs:
           rsync -a ./loader/dist/ ./deploy-web/
 
       - name: Configure SSH keys
-        if: ${{ secrets.FG_HOST != '' || secrets.EDGE_HOST != '' }}
         env:
+          FG_HOST: ${{ secrets.FG_HOST }}
           FG_SSH_KEY: ${{ secrets.FG_SSH_KEY }}
           FG_KNOWN_HOSTS: ${{ secrets.FG_KNOWN_HOSTS }}
+          EDGE_HOST: ${{ secrets.EDGE_HOST }}
           EDGE_SSH_KEY: ${{ secrets.EDGE_SSH_KEY }}
           EDGE_KNOWN_HOSTS: ${{ secrets.EDGE_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
+          if [ -z "${FG_HOST:-}" ] && [ -z "${EDGE_HOST:-}" ]; then
+            echo "Skipping SSH setup: neither FG_HOST nor EDGE_HOST secret is set."
+            exit 0
+          fi
           install -d -m 700 "${HOME}/.ssh"
           if [ -n "${FG_SSH_KEY:-}" ]; then
             printf '%s\n' "${FG_SSH_KEY}" > "${HOME}/.ssh/id_fg"
@@ -97,13 +102,17 @@ jobs:
           chmod 644 "${HOME}/.ssh/known_hosts"
 
       - name: Deploy poppytroppy-server to fg
-        if: ${{ secrets.FG_HOST != '' && secrets.FG_SSH_KEY != '' }}
         env:
           FG_HOST: ${{ secrets.FG_HOST }}
+          FG_SSH_KEY: ${{ secrets.FG_SSH_KEY }}
           FG_USER: ${{ secrets.FG_USER || 'root' }}
           FG_PORT: ${{ secrets.FG_PORT || '22' }}
         run: |
           set -euo pipefail
+          if [ -z "${FG_HOST:-}" ] || [ -z "${FG_SSH_KEY:-}" ]; then
+            echo "Skipping fg deploy: FG_HOST or FG_SSH_KEY secret is not set."
+            exit 0
+          fi
           SSH_OPTS="-i ${HOME}/.ssh/id_fg -p ${FG_PORT} -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${HOME}/.ssh/known_hosts"
           ssh ${SSH_OPTS} "${FG_USER}@${FG_HOST}" "mkdir -p /opt/poppytroppy"
           scp -i "${HOME}/.ssh/id_fg" -P "${FG_PORT}" \
@@ -121,13 +130,17 @@ jobs:
              systemctl is-active --quiet poppytroppy"
 
       - name: Sync static bundle to edge (/srv/static/pages.eli.gift/pop/)
-        if: ${{ secrets.EDGE_HOST != '' && secrets.EDGE_SSH_KEY != '' }}
         env:
           EDGE_HOST: ${{ secrets.EDGE_HOST }}
+          EDGE_SSH_KEY: ${{ secrets.EDGE_SSH_KEY }}
           EDGE_USER: ${{ secrets.EDGE_USER || 'root' }}
           EDGE_PORT: ${{ secrets.EDGE_PORT || '22' }}
         run: |
           set -euo pipefail
+          if [ -z "${EDGE_HOST:-}" ] || [ -z "${EDGE_SSH_KEY:-}" ]; then
+            echo "Skipping edge deploy: EDGE_HOST or EDGE_SSH_KEY secret is not set."
+            exit 0
+          fi
           RSH="ssh -i ${HOME}/.ssh/id_edge -p ${EDGE_PORT} -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${HOME}/.ssh/known_hosts"
           ${RSH} "${EDGE_USER}@${EDGE_HOST}" "mkdir -p /srv/static/pages.eli.gift/pop"
           rsync -az --delete -e "${RSH}" \
