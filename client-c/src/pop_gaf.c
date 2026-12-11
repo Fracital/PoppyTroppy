@@ -311,6 +311,18 @@ static bool ascii_ieq(const char *a, const char *b) {
     return *a == '\0' && *b == '\0';
 }
 
+static bool ascii_starts_with_ci(const char *s, const char *prefix) {
+    while (*prefix) {
+        if (!*s) return false;
+        char ca = (*s >= 'A' && *s <= 'Z') ? (char)(*s + ('a' - 'A')) : *s;
+        char cb = (*prefix >= 'A' && *prefix <= 'Z') ? (char)(*prefix + ('a' - 'A')) : *prefix;
+        if (ca != cb) return false;
+        s++;
+        prefix++;
+    }
+    return true;
+}
+
 static bool ascii_ends_with_ci(const char *s, const char *suffix) {
     size_t slen = strlen(s);
     size_t suflen = strlen(suffix);
@@ -320,11 +332,23 @@ static bool ascii_ends_with_ci(const char *s, const char *suffix) {
 
 static bool should_skip_named_part(const char *name) {
     if (!name || !name[0]) return false;
+
+    /* Strip trailing ASCII digits so numbered triggers (door1, climb1, zone2, npc1) match cleanly. */
+    char base[48];
+    size_t len = strlen(name);
+    if (len >= sizeof(base)) len = sizeof(base) - 1;
+    memcpy(base, name, len);
+    while (len > 0 && base[len - 1] >= '0' && base[len - 1] <= '9') {
+        len--;
+    }
+    base[len] = '\0';
+
     /* Skip Flash registration crosshairs (pupilGuide, *Guide) and hit/bounds helpers. */
-    if (ascii_ends_with_ci(name, "guide")) return true;
-    if (ascii_ieq(name, "hit") || ascii_ieq(name, "bounds") || ascii_ieq(name, "target")) {
+    if (ascii_ends_with_ci(name, "guide") || ascii_ends_with_ci(base, "guide")) return true;
+    if (ascii_ieq(base, "hit") || ascii_ieq(base, "bounds") || ascii_ieq(name, "target")) {
         return true;
     }
+
     /*
      * Poptropica's EyeSystem hides lidLineStatic on open eyes (frame 1 is closed
      * "laugh" arcs) and toggles individual lashes sub-layers (frame 1 stacks all 4).
@@ -332,6 +356,52 @@ static bool should_skip_named_part(const char *name) {
     if (ascii_ieq(name, "lidlinestatic") || ascii_ieq(name, "lashes")) {
         return true;
     }
+
+    /*
+     * Skip invisible Flash scene trigger, hitbox, spawn, and tutorial sub-objects
+     * (door*, exit*, climb*, zone*, platform*, wall*, bounce*, blocker*, bitmapHits,
+     * blimpNPC, npc1/npc2, *Interaction, *Zone, *Bounds, animHint/animTip/islandBanner).
+     */
+    if (ascii_starts_with_ci(name, "door") ||
+        ascii_starts_with_ci(name, "exit") ||
+        ascii_starts_with_ci(name, "climb") ||
+        ascii_starts_with_ci(name, "zone") ||
+        ascii_starts_with_ci(name, "bounds") ||
+        ascii_starts_with_ci(name, "platform") ||
+        ascii_starts_with_ci(name, "wall") ||
+        ascii_starts_with_ci(name, "bounce") ||
+        ascii_starts_with_ci(name, "blocker") ||
+        ascii_starts_with_ci(name, "bitmap_hits") ||
+        ascii_starts_with_ci(name, "bitmaphits") ||
+        ascii_starts_with_ci(name, "dragtomove") ||
+        ascii_starts_with_ci(name, "returntogame") ||
+        ascii_starts_with_ci(name, "mobile_")) {
+        return true;
+    }
+
+    if (ascii_ieq(base, "npc") ||
+        ascii_ieq(base, "nav") ||
+        ascii_ieq(base, "blimpnpc") ||
+        ascii_ieq(base, "interaction") ||
+        ascii_ieq(base, "customdialog") ||
+        ascii_ieq(base, "camtarget") ||
+        ascii_ieq(base, "radiusclip") ||
+        ascii_ieq(base, "position") ||
+        ascii_ieq(base, "animhint") ||
+        ascii_ieq(base, "animtip") ||
+        ascii_ieq(base, "islandbanner")) {
+        return true;
+    }
+
+    if (ascii_ends_with_ci(base, "interaction") ||
+        ascii_ends_with_ci(base, "zone") ||
+        ascii_ends_with_ci(base, "bounds") ||
+        ascii_ends_with_ci(base, "hitbox") ||
+        ascii_ends_with_ci(base, "hitclip") ||
+        ascii_ends_with_ci(base, "trigger")) {
+        return true;
+    }
+
     return false;
 }
 

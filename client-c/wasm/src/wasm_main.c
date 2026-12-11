@@ -31,6 +31,10 @@
 #define POPC_UI_HUD_COSTUMIZER      16
 #define POPC_UI_COSTUME_PREV        17
 #define POPC_UI_COSTUME_NEXT        18
+#define POPC_UI_HUD_FRIENDS         19
+#define POPC_UI_TRAVEL_CLUBHOUSE    28
+#define POPC_UI_TRAVEL_ARCADE       29
+#define POPC_UI_HUD_SETTINGS        31
 #define POPC_UI_DIALOG_ADVANCE      40
 #define POPC_UI_DIALOG_CHOICE_BASE  41
 
@@ -122,9 +126,11 @@ typedef struct {
     PopElem save_btn;
     PopElem menu_tray;
     PopElem map_modal;
-    PopElem backpack_modal;
+    PopElem store_modal;
     PopElem quests_modal;
     PopElem costumizer_modal;
+    PopElem friends_modal;
+    PopElem settings_modal;
     PopElem costume_label;
     PopElem char_name_label;
 } popc_dom_refs_t;
@@ -174,7 +180,7 @@ typedef struct {
 
     PopScreenState screen;
     PopScreenState login_return_screen;
-    int active_modal; /* 0 = none, 1 = map, 2 = backpack, 4 = quests, 5 = costumizer */
+    int active_modal; /* 0 = none, 1 = map, 2 = store, 4 = quests, 5 = costumizer, 6 = friends, 7 = settings */
     bool menu_tray_open;
     bool sound_muted;
     PopCursorMode cursor_mode;
@@ -707,20 +713,34 @@ static bool find_platform_below(float wx, float start_y, float max_y, float *out
     return false;
 }
 
+static void clamp_camera_to_scene(pop_camera_t *cam) {
+    const pop_rect_t *lim = &g.scene.camera_limits;
+    float min_x = lim->left;
+    float max_x = lim->right - cam->view_w;
+    if (max_x < min_x) max_x = min_x;
+
+    /* Allow camera top up to bounds.top and avoid excess empty margin below bounds.bottom. */
+    float min_y = fminf(lim->top, g.scene.bounds.top);
+    float eff_bottom = lim->bottom;
+    float max_ground_bottom = g.scene.bounds.bottom + 36.0f;
+    if (eff_bottom > max_ground_bottom) {
+        eff_bottom = max_ground_bottom;
+    }
+    float max_y = eff_bottom - cam->view_h;
+    if (max_y < min_y) max_y = min_y;
+
+    if (cam->x < min_x) cam->x = min_x;
+    if (cam->x > max_x) cam->x = max_x;
+    if (cam->y < min_y) cam->y = min_y;
+    if (cam->y > max_y) cam->y = max_y;
+}
+
 static void snap_camera_to_player(void) {
     if (!g.scene_loaded) return;
     pop_camera_t *cam = &g.eng.camera;
-    const pop_rect_t *lim = &g.scene.camera_limits;
     cam->x = g.eng.player.x - cam->view_w * 0.5f;
-    cam->y = g.eng.player.y - cam->view_h * 0.65f;
-    float max_x = lim->right - cam->view_w;
-    float max_y = lim->bottom - cam->view_h;
-    if (max_x < lim->left) max_x = lim->left;
-    if (max_y < lim->top) max_y = lim->top;
-    if (cam->x < lim->left) cam->x = lim->left;
-    if (cam->x > max_x) cam->x = max_x;
-    if (cam->y < lim->top) cam->y = lim->top;
-    if (cam->y > max_y) cam->y = max_y;
+    cam->y = g.eng.player.y - cam->view_h * 0.78f;
+    clamp_camera_to_scene(cam);
     cam->prev_x = cam->x;
     cam->prev_y = cam->y;
 }
@@ -893,9 +913,11 @@ static void bind_dom_handles(void) {
     g.dom.save_btn         = pop_dom_by_id("popHudSaveBtn");
     g.dom.menu_tray        = pop_dom_by_id("popHudMenuTray");
     g.dom.map_modal        = pop_dom_by_id("popMapModal");
-    g.dom.backpack_modal   = pop_dom_by_id("popBackpackModal");
+    g.dom.store_modal      = pop_dom_by_id("popStoreModal");
     g.dom.quests_modal     = pop_dom_by_id("popQuestsModal");
     g.dom.costumizer_modal = pop_dom_by_id("popCostumizerModal");
+    g.dom.friends_modal    = pop_dom_by_id("popFriendsModal");
+    g.dom.settings_modal   = pop_dom_by_id("popSettingsModal");
     g.dom.costume_label    = pop_dom_by_id("popCostumeName");
     g.dom.char_name_label  = pop_dom_by_id("popCharNameLabel");
 }
@@ -913,6 +935,14 @@ static bool has_event(const char *ev) {
         if (strcmp(g.events[i], ev) == 0) return true;
     }
     return false;
+}
+
+static bool is_npc_visible(const pop_npc_t *N) {
+    if (!N) return false;
+    if (N->event.len == 0) return true;
+    char ev[64];
+    copy_pop_str(N->event, ev, sizeof(ev));
+    return has_event(ev);
 }
 
 static void sync_quests_ui(void) {
@@ -967,13 +997,15 @@ static void sync_ui_dom(void) {
     pop_dom_set_class(g.dom.menu_tray, "is-open", (g.screen == POP_SCREEN_WORLD && g.menu_tray_open) ? 1 : 0);
 
     pop_dom_set_display(g.dom.map_modal,        (g.screen == POP_SCREEN_WORLD && g.active_modal == 1) ? "flex" : "none");
-    pop_dom_set_display(g.dom.backpack_modal,   (g.screen == POP_SCREEN_WORLD && g.active_modal == 2) ? "flex" : "none");
+    pop_dom_set_display(g.dom.store_modal,      (g.screen == POP_SCREEN_WORLD && g.active_modal == 2) ? "flex" : "none");
     pop_dom_set_display(g.dom.quests_modal,     (g.screen == POP_SCREEN_WORLD && g.active_modal == 4) ? "flex" : "none");
     pop_dom_set_display(g.dom.costumizer_modal, (g.screen == POP_SCREEN_WORLD && g.active_modal == 5) ? "flex" : "none");
+    pop_dom_set_display(g.dom.friends_modal,    (g.screen == POP_SCREEN_WORLD && g.active_modal == 6) ? "flex" : "none");
+    pop_dom_set_display(g.dom.settings_modal,   (g.screen == POP_SCREEN_WORLD && g.active_modal == 7) ? "flex" : "none");
 
     if (g.screen == POP_SCREEN_LOADING) {
         set_cursor_if_changed(POP_CURSOR_LOADING);
-    } else if (g.screen != POP_SCREEN_WORLD) {
+    } else if (g.screen != POP_SCREEN_WORLD || g.active_modal != 0) {
         set_cursor_if_changed(POP_CURSOR_DEFAULT);
     }
 
@@ -1655,7 +1687,7 @@ int popc_load_bundle(const char *island, const char *scene_name,
     );
     parse_scene_music_from_xml((const char *)xml_bytes, (size_t)xml_len);
 
-    /* Ensure player spawn is clamped cleanly inside scene bounds. */
+    /* Ensure player spawn is clamped cleanly inside scene bounds (bounds.bottom is baseGround). */
     float left = g.scene.bounds.left;
     float right = g.scene.bounds.right;
     float top = g.scene.bounds.top;
@@ -1663,12 +1695,12 @@ int popc_load_bundle(const char *island, const char *scene_name,
     if (g.scene.player_spawn_x <= left + 1.0f || g.scene.player_spawn_x >= right - 1.0f) {
         g.scene.player_spawn_x = (left + right) * 0.5f;
     }
-    if (g.scene.player_spawn_y <= top + 40.0f || g.scene.player_spawn_y >= bottom) {
-        g.scene.player_spawn_y = bottom - 40.0f;
+    if (g.scene.player_spawn_y <= top + 40.0f || g.scene.player_spawn_y > bottom) {
+        g.scene.player_spawn_y = bottom;
     }
-    g.scene_floor_y = (g.scene.player_spawn_y > top + 80.0f && g.scene.player_spawn_y < bottom - 10.0f)
+    g.scene_floor_y = (g.scene.player_spawn_y > top + 80.0f && g.scene.player_spawn_y <= bottom)
         ? g.scene.player_spawn_y
-        : (bottom - 40.0f);
+        : bottom;
 
     /* Hide off-ground tutorial strip below y=870 in homeHub. */
     if (strcmp(g.scene_name, "homeHub") == 0 && g.scene.camera_limits.bottom > 870.0f) {
@@ -1778,15 +1810,17 @@ int popc_load_hit_mask(const uint8_t *cells, int w, int h, float scale) {
     if (g.scene_loaded) {
         float land_y = 0.0f;
         if (find_platform_below(g.eng.player.x, g.eng.player.y - 32.0f,
-                                g.scene.bounds.bottom - 10.0f, &land_y)) {
+                                g.scene.bounds.bottom, &land_y)) {
             g.eng.player.y = land_y;
             g.eng.player.prev_y = land_y;
             g.eng.player.vy = 0.0f;
             g.eng.player.grounded = true;
-            g.scene_floor_y = g.scene.bounds.bottom - 40.0f;
-            if (land_y > g.scene_floor_y) {
-                g.scene_floor_y = land_y;
+            float base_floor = g.scene.bounds.bottom;
+            if (g.scene.camera_limits.bottom > g.scene.bounds.top + 80.0f &&
+                g.scene.camera_limits.bottom < base_floor) {
+                base_floor = g.scene.camera_limits.bottom;
             }
+            g.scene_floor_y = (land_y > base_floor) ? land_y : base_floor;
         }
         snap_camera_to_player();
         pop_engine_sample_render(&g.eng, &g.render);
@@ -1957,6 +1991,18 @@ void popc_ui_event(int event_id) {
             sync_ui_dom();
             break;
 
+        case POPC_UI_HUD_FRIENDS:
+            g.menu_tray_open = false;
+            g.active_modal = (g.active_modal == 6) ? 0 : 6;
+            sync_ui_dom();
+            break;
+
+        case POPC_UI_HUD_SETTINGS:
+            g.menu_tray_open = false;
+            g.active_modal = (g.active_modal == 7) ? 0 : 7;
+            sync_ui_dom();
+            break;
+
         case POPC_UI_COSTUME_PREV:
             if (g.quickpick_count > 0) {
                 g.selected_char = (g.selected_char + total - 1) % total;
@@ -1988,6 +2034,8 @@ void popc_ui_event(int event_id) {
         case POP_UI_TRAVEL_GOOFBALL:  begin_scene_travel("goofball", "mainStreet"); break;
         case POP_UI_TRAVEL_PRISON:    begin_scene_travel("prison", "mainStreet"); break;
         case POP_UI_TRAVEL_JADE:      begin_scene_travel("jadeScarab", "mainStreet"); break;
+        case POPC_UI_TRAVEL_CLUBHOUSE: begin_scene_travel("clubhouse", "clubhouse"); break;
+        case POPC_UI_TRAVEL_ARCADE:    begin_scene_travel("hub", "starcade"); break;
 
         case POP_UI_BACK_TO_TITLE:
             dialog_close();
@@ -2008,6 +2056,150 @@ void popc_ui_event(int event_id) {
             }
             break;
     }
+}
+
+EMSCRIPTEN_KEEPALIVE
+void popc_travel_scene(const char *island, const char *scene_name) {
+    if (!island || !island[0]) return;
+    const char *scn = (scene_name && scene_name[0]) ? scene_name : "mainStreet";
+    begin_scene_travel(island, scn);
+}
+
+static size_t append_json_escaped(char *dst, size_t cap, size_t pos, const char *s) {
+    if (pos >= cap) return pos;
+    if (pos + 1 < cap) dst[pos++] = '"';
+    if (s) {
+        for (const char *p = s; *p && pos + 2 < cap; p++) {
+            unsigned char ch = (unsigned char)*p;
+            if (ch == '"' || ch == '\\') {
+                if (pos + 3 >= cap) break;
+                dst[pos++] = '\\';
+                dst[pos++] = (char)ch;
+            } else if (ch >= 0x20) {
+                dst[pos++] = (char)ch;
+            }
+        }
+    }
+    if (pos + 1 < cap) dst[pos++] = '"';
+    dst[pos < cap ? pos : cap - 1] = '\0';
+    return pos;
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *popc_get_look_json(void) {
+    static char buf[8192];
+    size_t pos = 0;
+    pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, "{\"id\":");
+    pos = append_json_escaped(buf, sizeof(buf), pos, g.player_look.id);
+    pos += (size_t)snprintf(
+        buf + pos, sizeof(buf) - pos,
+        ",\"selected\":%d,\"skinColor\":%u,\"hairColor\":%u,\"hair\":",
+        g.selected_char,
+        (unsigned)(g.player_look.skin_color & 0xFFFFFFu),
+        (unsigned)(g.player_look.hair_color & 0xFFFFFFu)
+    );
+    pos = append_json_escaped(buf, sizeof(buf), pos, g.player_look.parts[POP_SLOT_HAIR]);
+    pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",\"shirt\":");
+    pos = append_json_escaped(buf, sizeof(buf), pos, g.player_look.parts[POP_SLOT_SHIRT]);
+    pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",\"pants\":");
+    pos = append_json_escaped(buf, sizeof(buf), pos, g.player_look.parts[POP_SLOT_PANTS]);
+    pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",\"mouth\":");
+    pos = append_json_escaped(buf, sizeof(buf), pos, g.player_look.parts[POP_SLOT_MOUTH]);
+    pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",\"facial\":");
+    pos = append_json_escaped(buf, sizeof(buf), pos, g.player_look.parts[POP_SLOT_FACIAL]);
+    pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",\"marks\":");
+    pos = append_json_escaped(buf, sizeof(buf), pos, g.player_look.parts[POP_SLOT_MARKS]);
+    pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",\"overshirt\":");
+    pos = append_json_escaped(buf, sizeof(buf), pos, g.player_look.parts[POP_SLOT_OVERSHIRT]);
+    pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",\"overpants\":");
+    pos = append_json_escaped(buf, sizeof(buf), pos, g.player_look.parts[POP_SLOT_OVERPANTS]);
+    pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",\"quickpicks\":[");
+    for (size_t i = 0; i < g.quickpick_count && pos + 160 < sizeof(buf); i++) {
+        if (i > 0) pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",");
+        pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, "{\"idx\":%zu,\"id\":", i);
+        pos = append_json_escaped(buf, sizeof(buf), pos, g.quickpick_looks[i].id);
+        pos += (size_t)snprintf(
+            buf + pos, sizeof(buf) - pos,
+            ",\"skinColor\":%u,\"hairColor\":%u,\"gender\":",
+            (unsigned)(g.quickpick_looks[i].skin_color & 0xFFFFFFu),
+            (unsigned)(g.quickpick_looks[i].hair_color & 0xFFFFFFu)
+        );
+        pos = append_json_escaped(buf, sizeof(buf), pos, g.quickpick_looks[i].gender);
+        pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, "}");
+    }
+    snprintf(buf + pos, sizeof(buf) - pos, "]}");
+    return buf;
+}
+
+EMSCRIPTEN_KEEPALIVE
+void popc_set_look_preset(int idx) {
+    if (g.quickpick_count == 0) return;
+    int total = (int)g.quickpick_count;
+    int norm = ((idx % total) + total) % total;
+    g.selected_char = norm;
+    g.player_look = g.quickpick_looks[norm];
+    sync_ui_dom();
+}
+
+EMSCRIPTEN_KEEPALIVE
+void popc_set_look_color(int which, uint32_t rgb) {
+    uint32_t clean = rgb & 0xFFFFFFu;
+    if (which == 0) {
+        g.player_look.skin_color = clean;
+    } else if (which == 1) {
+        g.player_look.hair_color = clean;
+    }
+    sync_ui_dom();
+}
+
+EMSCRIPTEN_KEEPALIVE
+void popc_set_look_part(const char *slot, const char *part_name) {
+    if (!slot || !slot[0]) return;
+    PopPartSlot s = POP_SLOT_COUNT;
+    if (strcmp(slot, "hair") == 0) s = POP_SLOT_HAIR;
+    else if (strcmp(slot, "shirt") == 0) s = POP_SLOT_SHIRT;
+    else if (strcmp(slot, "pants") == 0) s = POP_SLOT_PANTS;
+    else if (strcmp(slot, "mouth") == 0) s = POP_SLOT_MOUTH;
+    else if (strcmp(slot, "facial") == 0) s = POP_SLOT_FACIAL;
+    else if (strcmp(slot, "marks") == 0) s = POP_SLOT_MARKS;
+    else if (strcmp(slot, "overshirt") == 0) s = POP_SLOT_OVERSHIRT;
+    else if (strcmp(slot, "overpants") == 0) s = POP_SLOT_OVERPANTS;
+    else if (strcmp(slot, "pack") == 0) s = POP_SLOT_PACK;
+    else if (strcmp(slot, "item") == 0) s = POP_SLOT_ITEM;
+    if (s == POP_SLOT_COUNT) return;
+
+    const char *val = (part_name && part_name[0]) ? part_name : "empty";
+    snprintf(g.player_look.parts[s], sizeof(g.player_look.parts[s]), "%s", val);
+    /* Clear overshirt/overpants when picking a base shirt or pants so the change is visible. */
+    if (s == POP_SLOT_SHIRT) {
+        snprintf(g.player_look.parts[POP_SLOT_OVERSHIRT], sizeof(g.player_look.parts[POP_SLOT_OVERSHIRT]), "empty");
+    } else if (s == POP_SLOT_PANTS) {
+        snprintf(g.player_look.parts[POP_SLOT_OVERPANTS], sizeof(g.player_look.parts[POP_SLOT_OVERPANTS]), "empty");
+    }
+    if (strcmp(val, "empty") != 0 && strcmp(val, "none") != 0) {
+        const char *folder = pop_avatar_slot_folder(s);
+        if (folder && folder[0]) {
+            js_request_avatar_part(folder, val);
+        }
+    }
+    sync_ui_dom();
+}
+
+EMSCRIPTEN_KEEPALIVE
+void popc_logout(void) {
+    dialog_close();
+    g.logged_in = false;
+    g.active_modal = 0;
+    g.menu_tray_open = false;
+    g.screen = POP_SCREEN_TITLE;
+    if (g.quickpick_count > 0) {
+        int idx = ((g.selected_char % (int)g.quickpick_count) + (int)g.quickpick_count) % (int)g.quickpick_count;
+        snprintf(g.player_name, sizeof(g.player_name), "%s", g.quickpick_looks[idx].id);
+    } else {
+        snprintf(g.player_name, sizeof(g.player_name), "Poptropican");
+    }
+    sync_ui_dom();
+    js_play_music("music/poptropica_menu_theme.mp3");
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -2101,6 +2293,7 @@ void popc_pointer(float canvas_x, float canvas_y, int event_type) {
     g.hovered_npc = -1;
     if (g.hovered_door < 0) {
         for (size_t i = 0; i < g.render.npc_count && i < g.scene.npc_count; i++) {
+            if (!is_npc_visible(&g.scene.npcs[i])) continue;
             if (fabsf(g.render.npc_x[i]) < 1.0f && fabsf(g.render.npc_y[i]) < 1.0f) continue;
             float nx = g.render.npc_x[i];
             float ny = g.render.npc_y[i];
@@ -2114,9 +2307,8 @@ void popc_pointer(float canvas_x, float canvas_y, int event_type) {
 
     if (g.hovered_door >= 0 || g.hovered_npc >= 0) {
         set_cursor_if_changed(POP_CURSOR_HAND);
-    } else if (g.click_move_active) {
-        set_cursor_if_changed(POP_CURSOR_TARGET);
-    } else {
+    } else if (g.cursor_mode == POP_CURSOR_HAND || g.cursor_mode == POP_CURSOR_LOADING) {
+        /* Release hand/loading override so js_update_nav_cursor owns the world cursor. */
         set_cursor_if_changed(POP_CURSOR_DEFAULT);
     }
 
@@ -2148,7 +2340,9 @@ void popc_pointer(float canvas_x, float canvas_y, int event_type) {
                 g.click_move_active = true;
                 g.click_target_x = nx + (g.eng.player.x < nx ? -62.0f : 62.0f);
                 g.click_target_y = ny;
-                set_cursor_if_changed(POP_CURSOR_TARGET);
+                if (g.cursor_mode != POP_CURSOR_DEFAULT) {
+                    set_cursor_if_changed(POP_CURSOR_DEFAULT);
+                }
             }
             return;
         }
@@ -2165,7 +2359,9 @@ void popc_pointer(float canvas_x, float canvas_y, int event_type) {
                 g.click_move_active = true;
                 g.click_target_x = D->x;
                 g.click_target_y = D->y;
-                set_cursor_if_changed(POP_CURSOR_TARGET);
+                if (g.cursor_mode != POP_CURSOR_DEFAULT) {
+                    set_cursor_if_changed(POP_CURSOR_DEFAULT);
+                }
             }
             return;
         }
@@ -2176,7 +2372,9 @@ void popc_pointer(float canvas_x, float canvas_y, int event_type) {
         g.click_move_active = true;
         g.click_target_x = world_x;
         g.click_target_y = world_y;
-        set_cursor_if_changed(POP_CURSOR_TARGET);
+        if (g.cursor_mode != POP_CURSOR_DEFAULT) {
+            set_cursor_if_changed(POP_CURSOR_DEFAULT);
+        }
     } else if (event_type == 2) {
         g.pointer_down = false;
     } else if (g.pointer_down) {
@@ -2233,9 +2431,6 @@ static void step_player_physics_tick(float dt, bool want_kb_jump) {
             float dy = g.click_target_y - pl->y;
             if (fabsf(dx) <= POPC_DEADZONE_X) {
                 g.click_move_active = false;
-                if (g.hovered_door < 0 && g.hovered_npc < 0) {
-                    set_cursor_if_changed(POP_CURSOR_DEFAULT);
-                }
             } else {
                 move_to_target = true;
                 target_dx = dx;
@@ -2377,14 +2572,20 @@ void popc_frame(double raw_dt) {
         return;
     }
 
-    if (g.screen != POP_SCREEN_WORLD || !g.scene_loaded) {
+    bool login_over_world = (g.screen == POP_SCREEN_LOGIN &&
+                             g.login_return_screen == POP_SCREEN_WORLD);
+    if ((!login_over_world && g.screen != POP_SCREEN_WORLD) || !g.scene_loaded) {
         js_update_nav_cursor(0, 0.0f, 0.0f);
         js_begin_frame(g.view_w, g.view_h);
         return;
     }
 
+    if (login_over_world) {
+        js_update_nav_cursor(0, 0.0f, 0.0f);
+    }
+
     /* Advance dialog auto-advance timer on active non-choice statements. */
-    if (g.active_modal == 0 && g.dialog.active && !g.dialog.has_choices && g.dialog.duration > 0.0f) {
+    if (!login_over_world && g.active_modal == 0 && g.dialog.active && !g.dialog.has_choices && g.dialog.duration > 0.0f) {
         g.dialog.timer += (float)raw_dt;
         if (g.dialog.timer >= g.dialog.duration) {
             dialog_advance();
@@ -2395,16 +2596,18 @@ void popc_frame(double raw_dt) {
     }
 
     /* Advance every NPC's animation clock continuously every frame. */
-    for (size_t i = 0; i < g.eng.npc_count && i < POP_MAX_NPCS; i++) {
-        g.npc_anim_time[i] += (float)raw_dt;
+    if (!login_over_world) {
+        for (size_t i = 0; i < g.eng.npc_count && i < POP_MAX_NPCS; i++) {
+            g.npc_anim_time[i] += (float)raw_dt;
+        }
     }
 
-    bool want_kb_jump = (!g.dialog.active && g.active_modal == 0)
+    bool want_kb_jump = (!login_over_world && !g.dialog.active && g.active_modal == 0)
         ? (g.jump_queued || g.key_jump || g.key_up)
         : false;
     g.jump_queued = false;
 
-    double rem = raw_dt;
+    double rem = login_over_world ? 0.0 : raw_dt;
     while (rem > 0.0) {
         double slice = rem > POP_FIXED_DT ? POP_FIXED_DT : rem;
         pop_body_t saved_player = g.eng.player;
@@ -2440,20 +2643,12 @@ void popc_frame(double raw_dt) {
             if (lookahead < -90.0f) lookahead = -90.0f;
             if (lookahead > 90.0f) lookahead = 90.0f;
             float target_cx = g.eng.player.x + lookahead - g.eng.camera.view_w * 0.5f;
-            float target_cy = g.eng.player.y - g.eng.camera.view_h * 0.65f;
+            float target_cy = g.eng.player.y - g.eng.camera.view_h * 0.78f;
             g.eng.camera.prev_x = prev_cam_x;
             g.eng.camera.prev_y = prev_cam_y;
             g.eng.camera.x = prev_cam_x + (target_cx - prev_cam_x) * 0.16f;
             g.eng.camera.y = prev_cam_y + (target_cy - prev_cam_y) * 0.16f;
-            const pop_rect_t *lim = &g.scene.camera_limits;
-            float max_cx = lim->right - g.eng.camera.view_w;
-            float max_cy = lim->bottom - g.eng.camera.view_h;
-            if (max_cx < lim->left) max_cx = lim->left;
-            if (max_cy < lim->top) max_cy = lim->top;
-            if (g.eng.camera.x < lim->left) g.eng.camera.x = lim->left;
-            if (g.eng.camera.x > max_cx) g.eng.camera.x = max_cx;
-            if (g.eng.camera.y < lim->top) g.eng.camera.y = lim->top;
-            if (g.eng.camera.y > max_cy) g.eng.camera.y = max_cy;
+            clamp_camera_to_scene(&g.eng.camera);
 
             if (g.eng.player.grounded) {
                 g.jump_time = 0.0f;
@@ -2530,6 +2725,7 @@ void popc_frame(double raw_dt) {
     /* Scene NPCs rendered with real Poptropica rig + GAF parts. */
     for (size_t i = 0; i < g.render.npc_count && i < g.scene.npc_count; i++) {
         const pop_npc_t *N = &g.scene.npcs[i];
+        if (!is_npc_visible(N)) continue;
         if (fabsf(g.render.npc_x[i]) < 1.0f && fabsf(g.render.npc_y[i]) < 1.0f) continue;
 
         bool dup = false;
@@ -2594,6 +2790,9 @@ void popc_frame(double raw_dt) {
 
     /* Line-by-line Poptropica.js NavigationArrowSystem cursor telemetry. */
     {
+        if (g.cursor_mode == POP_CURSOR_LOADING) {
+            set_cursor_if_changed(POP_CURSOR_DEFAULT);
+        }
         float d = g.pointer_canvas_x - player_screen_x;
         float c = g.pointer_canvas_y - player_screen_y;
         float offset = POPC_NAV_CURSOR_OFFSET;

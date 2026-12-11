@@ -460,7 +460,12 @@
       display: none;
       align-items: center;
       justify-content: center;
-      background: rgba(8, 36, 78, 0.52);
+      background: rgba(8, 16, 32, 0.52);
+      backdrop-filter: blur(2px);
+    }
+
+    #popLoginModal {
+      background: rgba(8, 16, 32, 0.52);
       backdrop-filter: blur(2px);
     }
 
@@ -1166,7 +1171,7 @@
     /* Exact 5-Page Parchment Map Modal */
     .pop-map-card {
       position: relative;
-      width: min(760px, 94%);
+      width: min(820px, 94%);
       border-radius: 18px;
       border: 4px solid #163B6B;
       background: #E8D5A8;
@@ -1216,13 +1221,13 @@
       background: linear-gradient(180deg, #EFE0BA 0%, #E8D5A8 52%, #DEC792 100%);
       border-top: 3px dashed #B9975B;
       border-bottom: 3px dashed #B9975B;
-      padding: 20px 64px 14px;
-      min-height: 294px;
+      padding: 18px 64px 14px;
+      min-height: 360px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
     }
 
     .pop-map-nav-btn {
@@ -1259,45 +1264,53 @@
       flex-wrap: wrap;
       align-items: center;
       justify-content: center;
-      gap: 14px;
+      gap: 10px 16px;
     }
 
     .pop-map-island-card {
       appearance: none;
-      width: 176px;
-      min-height: 98px;
-      padding: 10px 10px 8px;
-      border-radius: 16px;
-      border: 3px solid #A88446;
-      background: linear-gradient(180deg, #FFF9EB 0%, #F4E6C3 100%);
-      box-shadow: 0 4px 0 rgba(124, 91, 38, 0.35);
+      width: 168px;
+      padding: 6px 6px 4px;
+      border: 0;
+      border-radius: 14px;
+      background: transparent;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 7px;
+      gap: 4px;
       color: #4A3214;
-      transition: transform 100ms ease, border-color 100ms ease;
+      transition: transform 110ms ease, filter 110ms ease;
     }
 
     .pop-map-island-card:hover {
-      transform: translateY(-3px) scale(1.03);
-      border-color: #1C8CF8;
+      transform: translateY(-4px) scale(1.06);
+      filter: drop-shadow(0 6px 10px rgba(42, 28, 10, 0.32));
     }
 
-    .pop-map-island-crest {
-      width: 48px;
-      height: 48px;
-      border-radius: 50%;
-      border: 2.5px solid #FFFFFF;
-      box-shadow: 0 2px 6px rgba(42, 28, 10, 0.28);
-      display: inline-flex;
+    .pop-map-island-art-wrap {
+      width: 150px;
+      height: 120px;
+      display: flex;
       align-items: center;
       justify-content: center;
-      color: #FFFFFF;
-      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
-      font-size: 20px;
-      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+      background: transparent;
+      pointer-events: none;
+    }
+
+    .pop-map-island-art {
+      width: 150px;
+      height: 120px;
+      object-fit: contain;
+      background: transparent;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 160ms ease;
+      filter: drop-shadow(0 4px 6px rgba(54, 34, 12, 0.28));
+    }
+
+    .pop-map-island-art.is-loaded {
+      opacity: 1;
     }
 
     .pop-map-island-name {
@@ -1305,6 +1318,7 @@
       font-size: 16px;
       line-height: 1.15;
       color: #4A3214;
+      text-shadow: 0 1px 0 rgba(255, 250, 232, 0.9);
       text-align: center;
     }
 
@@ -1369,6 +1383,575 @@
 
     .pop-map-store-btn:hover {
       transform: scale(1.03);
+    }
+
+    /* Map Island Info Popup (inside #popMapModal) */
+    .pop-map-info-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 12;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(12, 34, 68, 0.64);
+      padding: 18px;
+    }
+
+    .pop-map-info-overlay.is-open {
+      display: flex;
+    }
+
+    .pop-map-info-card {
+      position: relative;
+      width: min(520px, 96%);
+      border-radius: 18px;
+      border: 4px solid #163B6B;
+      background: linear-gradient(180deg, #FFFDF4 0%, #F4E6C1 100%);
+      box-shadow: 0 14px 32px rgba(6, 24, 54, 0.56);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .pop-map-info-head {
+      position: relative;
+      padding: 12px 46px 12px 18px;
+      background: linear-gradient(180deg, #4AB8FF 0%, #1C8CF8 55%, #0E6FD8 100%);
+      border-bottom: 3px solid #163B6B;
+      color: #FFFFFF;
+    }
+
+    .pop-map-info-title {
+      margin: 0;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 26px;
+      line-height: 1.1;
+      text-shadow: 0 2px 0 #0E4B94;
+    }
+
+    .pop-map-info-sub {
+      margin: 2px 0 0;
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 12px;
+      color: #E0F2FE;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .pop-map-info-body {
+      padding: 18px 20px;
+      display: flex;
+      gap: 16px;
+      align-items: center;
+    }
+
+    .pop-map-info-art-wrap {
+      flex: none;
+      width: 156px;
+      height: 128px;
+      border-radius: 14px;
+      border: 2.5px solid #C8AA6E;
+      background: radial-gradient(circle at 50% 45%, #FFFFFF 0%, #EFE0BA 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 8px;
+    }
+
+    .pop-map-info-art {
+      max-width: 140px;
+      max-height: 112px;
+      object-fit: contain;
+      filter: drop-shadow(0 4px 6px rgba(54, 34, 12, 0.28));
+    }
+
+    .pop-map-info-meta {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .pop-map-info-diff {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 13px;
+      color: #6B4A1B;
+    }
+
+    .pop-map-info-stars {
+      color: #F59F00;
+      letter-spacing: 1px;
+      font-size: 15px;
+    }
+
+    .pop-map-info-desc {
+      margin: 0;
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 14px;
+      line-height: 1.4;
+      color: #3B2810;
+    }
+
+    .pop-map-info-foot {
+      padding: 12px 18px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+      border-top: 2px dashed #C8AA6E;
+    }
+
+    /* Authentic Poptropica Blue-Bezel Modal Shell (Store / Quests / Costumizer / Friends / Settings) */
+    .pop-shell-card {
+      position: relative;
+      width: min(760px, 94%);
+      max-height: 88%;
+      border-radius: 18px;
+      border: 4px solid #163B6B;
+      background: #E8F4FF;
+      box-shadow: 0 18px 42px rgba(6, 26, 58, 0.56);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      color: #163B6B;
+    }
+
+    .pop-shell-card.is-compact {
+      width: min(560px, 94%);
+    }
+
+    .pop-shell-header {
+      position: relative;
+      padding: 12px 54px 12px 18px;
+      background: linear-gradient(180deg, #4AB8FF 0%, #1C8CF8 54%, #0E6FD8 100%);
+      border-bottom: 3px solid #163B6B;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex: none;
+    }
+
+    .pop-shell-title {
+      margin: 0;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      color: #FFFFFF;
+      text-shadow: 0 2px 0 #0E4B94;
+    }
+
+    .pop-shell-close {
+      top: 10px;
+      right: 12px;
+    }
+
+    .pop-coin-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 12px 4px 7px;
+      border-radius: 999px;
+      border: 2.5px solid #FFFFFF;
+      background: linear-gradient(180deg, #FFB324 0%, #F57C00 100%);
+      box-shadow: 0 3px 8px rgba(8, 36, 82, 0.34);
+      color: #FFFFFF;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 16px;
+      text-shadow: 0 1px 0 rgba(110, 44, 0, 0.72);
+      white-space: nowrap;
+    }
+
+    .pop-shell-tabs {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 16px 0;
+      background: #D0E8FF;
+      border-bottom: 2.5px solid #90C2F8;
+      flex: none;
+      flex-wrap: wrap;
+    }
+
+    .pop-shell-tab {
+      appearance: none;
+      padding: 7px 14px;
+      border: 2.5px solid #163B6B;
+      border-bottom: 0;
+      border-radius: 12px 12px 0 0;
+      background: linear-gradient(180deg, #8EC5FC 0%, #5AA8F8 100%);
+      color: #FFFFFF;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 15px;
+      letter-spacing: 0.02em;
+      text-shadow: 0 1px 0 rgba(12, 42, 86, 0.72);
+      transition: filter 90ms ease, transform 90ms ease;
+    }
+
+    .pop-shell-tab:hover {
+      filter: brightness(1.06);
+    }
+
+    .pop-shell-tab.is-active {
+      background: #FFFFFF;
+      color: #0E58B8;
+      text-shadow: none;
+      position: relative;
+      top: 2px;
+      padding-bottom: 9px;
+    }
+
+    .pop-shell-body {
+      flex: 1 1 auto;
+      background: #FFFFFF;
+      padding: 14px 16px;
+      overflow-y: auto;
+      min-height: 240px;
+    }
+
+    .pop-shell-footer {
+      flex: none;
+      padding: 10px 16px;
+      background: #D8ECFF;
+      border-top: 2px solid #9EC9F7;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    /* Store Modal Specifics */
+    .pop-store-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+
+    .pop-store-search {
+      flex: 1 1 200px;
+      height: 36px;
+      padding: 0 12px;
+      border-radius: 10px;
+      border: 2px solid #7EB6F5;
+      background: #F8FBFF;
+      color: #163B6B;
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 14px;
+      outline: none;
+    }
+
+    .pop-store-search:focus {
+      border-color: #1C8CF8;
+      background: #FFFFFF;
+    }
+
+    .pop-store-notice {
+      padding: 8px 12px;
+      border-radius: 10px;
+      border: 2px solid #F59F00;
+      background: #FFF9DB;
+      color: #7C4A00;
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .pop-store-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    @media (max-width: 700px) {
+      .pop-store-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    .pop-store-card {
+      border-radius: 14px;
+      border: 2.5px solid #9EC9F7;
+      background: linear-gradient(180deg, #F6FBFF 0%, #E7F3FF 100%);
+      padding: 10px 8px 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      text-align: center;
+      transition: transform 100ms ease, border-color 100ms ease;
+    }
+
+    .pop-store-card:hover {
+      transform: translateY(-2px);
+      border-color: #1C8CF8;
+    }
+
+    .pop-store-art-wrap {
+      width: 82px;
+      height: 82px;
+      border-radius: 12px;
+      border: 2px solid #CBE4FF;
+      background: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .pop-store-art {
+      max-width: 74px;
+      max-height: 74px;
+      object-fit: contain;
+    }
+
+    .pop-store-name {
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 12px;
+      line-height: 1.2;
+      color: #123B72;
+      min-height: 29px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .pop-store-price {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 14px;
+      color: #146C2E;
+    }
+
+    .pop-store-buy-btn {
+      appearance: none;
+      width: 100%;
+      padding: 5px 8px;
+      border-radius: 999px;
+      border: 2px solid #FFFFFF;
+      background: linear-gradient(180deg, #51CF66 0%, #2F9E44 100%);
+      box-shadow: 0 2px 6px rgba(20, 83, 45, 0.28);
+      color: #FFFFFF;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 14px;
+      letter-spacing: 0.04em;
+      text-shadow: 0 1px 0 rgba(12, 64, 28, 0.72);
+    }
+
+    .pop-store-buy-btn:hover:not(:disabled) {
+      filter: brightness(1.07);
+    }
+
+    .pop-store-buy-btn.is-owned,
+    .pop-store-buy-btn:disabled {
+      background: linear-gradient(180deg, #94A3B8 0%, #64748B 100%);
+      box-shadow: none;
+      cursor: default;
+    }
+
+    .pop-store-pager {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 14px;
+      color: #163B6B;
+    }
+
+    .pop-btn-sm {
+      appearance: none;
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 2px solid #FFFFFF;
+      background: linear-gradient(180deg, #4AB8FF 0%, #1C8CF8 55%, #0A62D0 100%);
+      color: #FFFFFF;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 13px;
+      letter-spacing: 0.03em;
+      box-shadow: 0 2px 6px rgba(10, 42, 92, 0.28);
+    }
+
+    .pop-btn-sm:disabled {
+      opacity: 0.45;
+    }
+
+    .pop-btn-sm.is-green {
+      background: linear-gradient(180deg, #51CF66 0%, #2F9E44 100%);
+    }
+
+    .pop-btn-sm.is-red {
+      background: linear-gradient(180deg, #FF6B6B 0%, #D92D20 100%);
+    }
+
+    /* Costumizer Modal Specifics */
+    .pop-costume-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 9px;
+    }
+
+    .pop-outfit-btn {
+      appearance: none;
+      padding: 10px 10px;
+      border-radius: 12px;
+      border: 2.5px solid #9EC9F7;
+      background: #F4FAFF;
+      color: #123B72;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      text-align: left;
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 13px;
+      transition: transform 90ms ease, border-color 90ms ease;
+    }
+
+    .pop-outfit-btn:hover {
+      border-color: #1C8CF8;
+      transform: translateY(-1px);
+    }
+
+    .pop-outfit-btn.is-active {
+      border-color: #2F9E44;
+      background: #EBFBEE;
+      box-shadow: 0 0 0 2px rgba(47, 158, 68, 0.22);
+    }
+
+    .pop-outfit-swatches {
+      display: inline-flex;
+      flex-direction: column;
+      gap: 3px;
+      flex: none;
+    }
+
+    .pop-outfit-dot {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      border: 2px solid #163B6B;
+      display: block;
+    }
+
+    .pop-swatch-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 4px 0 12px;
+    }
+
+    .pop-swatch-btn {
+      appearance: none;
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      border: 3px solid #163B6B;
+      box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.45), 0 2px 5px rgba(8, 36, 82, 0.22);
+      transition: transform 90ms ease;
+    }
+
+    .pop-swatch-btn:hover {
+      transform: scale(1.1);
+    }
+
+    .pop-swatch-btn.is-active {
+      border-color: #2F9E44;
+      box-shadow: 0 0 0 3px #69DB7C;
+      transform: scale(1.1);
+    }
+
+    .pop-part-section-label {
+      margin: 8px 0 6px;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 15px;
+      color: #0E58B8;
+      letter-spacing: 0.03em;
+    }
+
+    .pop-part-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-bottom: 10px;
+    }
+
+    .pop-part-pill {
+      appearance: none;
+      min-width: 42px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      border: 2px solid #9EC9F7;
+      background: #F4FAFF;
+      color: #123B72;
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 13px;
+    }
+
+    .pop-part-pill:hover {
+      border-color: #1C8CF8;
+    }
+
+    .pop-part-pill.is-active {
+      border-color: #2F9E44;
+      background: #2F9E44;
+      color: #FFFFFF;
+    }
+
+    /* Friends & Settings Specifics */
+    .pop-friend-add-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .pop-friend-row,
+    .pop-setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 2px solid #B8D8FA;
+      background: #F5FAFF;
+      margin-bottom: 8px;
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 14px;
+      color: #123B72;
+    }
+
+    .pop-setting-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .pop-setting-slider {
+      width: 120px;
+      accent-color: #1C8CF8;
+    }
+
+    .pop-empty-state {
+      padding: 26px 16px;
+      text-align: center;
+      border-radius: 12px;
+      border: 2px dashed #9EC9F7;
+      background: #F8FBFF;
+      color: #3B6092;
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 14px;
     }
 
     /* =======================================================================
@@ -1643,7 +2226,7 @@
             <span class="pop-menu-pill-label">Store</span>
           </button>
 
-          <button class="pop-menu-pill pop-menu-pill-col" type="button" data-pop-event="20" data-pop-clickable="1" title="House">
+          <button class="pop-menu-pill pop-menu-pill-col" type="button" data-pop-event="28" data-pop-clickable="1" title="Clubhouse">
             <span class="pop-menu-pill-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="21" height="21">
                 <rect x="5" y="11" width="14" height="9.5" rx="1" fill="#E7F5FF" stroke="#163B6B" stroke-width="1.6" />
@@ -1654,7 +2237,7 @@
             <span class="pop-menu-pill-label">House</span>
           </button>
 
-          <button class="pop-menu-pill pop-menu-pill-col" type="button" data-pop-event="2" data-pop-clickable="1" title="Friends">
+          <button class="pop-menu-pill pop-menu-pill-col" type="button" data-pop-event="19" data-pop-clickable="1" title="Friends">
             <span class="pop-menu-pill-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="21" height="21">
                 <path d="M5 20.5 C5.8 16.5 8.5 14.8 12 14.8 C15.5 14.8 18.2 16.5 19 20.5 Z" fill="#339AF0" stroke="#163B6B" stroke-width="1.5" />
@@ -1668,7 +2251,7 @@
             <span class="pop-menu-pill-label">Friends</span>
           </button>
 
-          <button class="pop-menu-pill pop-menu-pill-col" type="button" data-pop-event="10" data-pop-clickable="1" title="Arcade">
+          <button class="pop-menu-pill pop-menu-pill-col" type="button" data-pop-event="29" data-pop-clickable="1" title="Arcade">
             <span class="pop-menu-pill-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="21" height="21">
                 <rect x="4" y="14.5" width="16" height="5.5" rx="2" fill="#CED4DA" stroke="#343A40" stroke-width="1.6" />
@@ -1680,7 +2263,7 @@
             <span class="pop-menu-pill-label">Arcade</span>
           </button>
 
-          <button class="pop-menu-pill pop-menu-pill-col" type="button" data-pop-event="30" data-pop-clickable="1" title="Settings">
+          <button class="pop-menu-pill pop-menu-pill-col" type="button" data-pop-event="31" data-pop-clickable="1" title="Settings">
             <span class="pop-menu-pill-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="21" height="21">
                 <path d="M10.4 3.2 L13.6 3.2 L14.2 5.4 C14.9 5.6 15.5 6 16.1 6.4 L18.2 5.4 L20.4 7.6 L19.4 9.7 C19.8 10.3 20.1 11 20.3 11.7 L22.4 12.4 L22.4 15.2 L20.2 15.8 C19.9 16.5 19.6 17.1 19.1 17.6 L20.1 19.7 L17.9 21.8 L15.8 20.8 C15.2 21.1 14.5 21.4 13.8 21.6 L13.1 23.6 L10.3 23.6 L9.7 21.5 C9 21.3 8.4 20.9 7.8 20.5 L5.7 21.5 L3.6 19.3 L4.6 17.2 C4.2 16.6 3.9 16 3.7 15.3 L1.6 14.6 L1.6 11.8 L3.8 11.2 C4.1 10.5 4.4 9.9 4.9 9.4 L3.9 7.3 L6.1 5.2 L8.2 6.2 C8.8 5.8 9.4 5.5 10.1 5.3 Z" transform="scale(0.86) translate(1.8 0.8)" fill="#A5D8FF" stroke="#163B6B" stroke-width="1.8" stroke-linejoin="round" />
@@ -1763,42 +2346,189 @@
               <span>VISIT THE STORE TO GET FUN COSTUMES AND POWERS!</span>
             </button>
           </div>
+
+          <div id="popMapInfoOverlay" class="pop-map-info-overlay" role="dialog" aria-modal="true" aria-label="Island Details">
+            <div class="pop-map-info-card">
+              <div class="pop-map-info-head">
+                <h3 id="popMapInfoTitle" class="pop-map-info-title">Island</h3>
+                <p id="popMapInfoSub" class="pop-map-info-sub"></p>
+                <button id="popMapInfoCloseBtn" class="pop-close-x-btn pop-shell-close" type="button" title="Back to Map" aria-label="Back to Map" data-pop-clickable="1">X</button>
+              </div>
+              <div class="pop-map-info-body">
+                <div class="pop-map-info-art-wrap">
+                  <img id="popMapInfoArt" class="pop-map-info-art" alt="" draggable="false" />
+                </div>
+                <div class="pop-map-info-meta">
+                  <div class="pop-map-info-diff">
+                    <span>DIFFICULTY:</span>
+                    <span id="popMapInfoStars" class="pop-map-info-stars"></span>
+                  </div>
+                  <p id="popMapInfoDesc" class="pop-map-info-desc"></p>
+                </div>
+              </div>
+              <div class="pop-map-info-foot">
+                <button id="popMapInfoBackBtn" class="pop-btn-blue" type="button" data-pop-clickable="1">BACK</button>
+                <button id="popMapInfoPlayBtn" class="pop-btn-green" type="button" data-pop-clickable="1">PLAY</button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
-      <!-- Backpack Modal -->
-      <div id="popBackpackModal" class="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Backpack">
-        <div class="pop-modal-card">
-          <h2 class="pop-modal-title">Backpack</h2>
-          <p style="text-align:center;margin:0 0 16px;font-size:14px;">Explore islands and collect quest items along the way.</p>
-          <div class="pop-modal-actions">
+      <!-- Poptropica Store Modal (event 11) -->
+      <div id="popStoreModal" class="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Poptropica Store">
+        <div class="pop-shell-card">
+          <div class="pop-shell-header">
+            <h2 class="pop-shell-title">Poptropica Store</h2>
+            <div class="pop-coin-pill" title="Your Poptropica Credits">
+              <svg viewBox="0 0 22 22" width="19" height="19" aria-hidden="true">
+                <circle cx="11" cy="11" r="9.5" fill="#40C057" stroke="#FFFFFF" stroke-width="1.8" />
+                <circle cx="11" cy="11" r="6.4" fill="#69DB7C" />
+                <text x="11" y="15" text-anchor="middle" fill="#14532D" font-family="'CreativeBlock BB',sans-serif" font-size="11" font-weight="700">P</text>
+              </svg>
+              <span id="popStoreBalance">0</span>
+            </div>
+            <button class="pop-close-x-btn pop-shell-close" type="button" title="Close Store" aria-label="Close Store" data-pop-event="13" data-pop-clickable="1">X</button>
+          </div>
+          <div id="popStoreTabs" class="pop-shell-tabs" role="tablist" aria-label="Store Categories">
+            <button type="button" class="pop-shell-tab is-active" data-store-cat="all" data-pop-clickable="1">All</button>
+            <button type="button" class="pop-shell-tab" data-store-cat="costumes" data-pop-clickable="1">Costumes</button>
+            <button type="button" class="pop-shell-tab" data-store-cat="items" data-pop-clickable="1">Items</button>
+            <button type="button" class="pop-shell-tab" data-store-cat="powers" data-pop-clickable="1">Powers</button>
+          </div>
+          <div class="pop-shell-body">
+            <div id="popStoreNotice" class="pop-store-notice" style="display:none;"></div>
+            <div class="pop-store-toolbar">
+              <input id="popStoreSearch" class="pop-store-search" type="search" placeholder="Search costumes, items, or powers..." aria-label="Search store items" />
+              <span id="popStoreCount" style="font-family:'BillyBold',sans-serif;font-size:13px;color:#3B6092;"></span>
+            </div>
+            <div id="popStoreGrid" class="pop-store-grid"></div>
+          </div>
+          <div class="pop-shell-footer">
+            <div class="pop-store-pager">
+              <button id="popStorePrevBtn" class="pop-btn-sm" type="button" data-pop-clickable="1">PREV</button>
+              <span id="popStorePageLabel">Page 1 / 1</span>
+              <button id="popStoreNextBtn" class="pop-btn-sm" type="button" data-pop-clickable="1">NEXT</button>
+            </div>
             <button class="pop-btn-blue" type="button" data-pop-event="13" data-pop-clickable="1">CLOSE</button>
           </div>
         </div>
       </div>
 
-      <!-- Quests Panel Modal -->
-      <div id="popQuestsModal" class="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Quests">
-        <div class="pop-modal-card">
-          <h2 class="pop-modal-title">Quests</h2>
-          <div id="popQuestsList" class="pop-quest-list"></div>
-          <div class="pop-modal-actions">
+      <!-- Inventory & Quests Modal (event 14) -->
+      <div id="popQuestsModal" class="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Inventory and Quests">
+        <div class="pop-shell-card is-compact">
+          <div class="pop-shell-header">
+            <h2 class="pop-shell-title">Quests &amp; Backpack</h2>
+            <button class="pop-close-x-btn pop-shell-close" type="button" title="Close Quests" aria-label="Close Quests" data-pop-event="13" data-pop-clickable="1">X</button>
+          </div>
+          <div id="popQuestsTabs" class="pop-shell-tabs" role="tablist" aria-label="Inventory Sections">
+            <button type="button" class="pop-shell-tab is-active" data-quest-tab="quests" data-pop-clickable="1">Island Quests</button>
+            <button type="button" class="pop-shell-tab" data-quest-tab="backpack" data-pop-clickable="1">Backpack Items</button>
+            <button type="button" class="pop-shell-tab" data-quest-tab="purchased" data-pop-clickable="1">Purchased</button>
+          </div>
+          <div class="pop-shell-body">
+            <div id="popQuestsTabQuests" class="pop-quest-list" style="max-height:none;margin:0;"></div>
+            <div id="popQuestsTabBackpack" style="display:none;"></div>
+            <div id="popQuestsTabPurchased" style="display:none;"></div>
+          </div>
+          <div class="pop-shell-footer">
+            <button class="pop-btn-sm is-green" type="button" data-pop-event="11" data-pop-clickable="1">OPEN STORE</button>
             <button class="pop-btn-blue" type="button" data-pop-event="13" data-pop-clickable="1">CLOSE</button>
           </div>
         </div>
       </div>
 
-      <!-- Costumizer Modal -->
+      <!-- Character Costumizer Modal (event 16) -->
       <div id="popCostumizerModal" class="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Costumizer">
-        <div class="pop-modal-card">
-          <h2 class="pop-modal-title">Costumizer</h2>
-          <p style="text-align:center;margin:0 0 14px;font-size:15px;">Current Look: <strong id="popCostumeName">Poptropican</strong></p>
-          <div class="pop-modal-actions" style="margin-bottom:14px;">
-            <button class="pop-btn-blue" type="button" data-pop-event="17" data-pop-clickable="1">PREV LOOK</button>
-            <button class="pop-btn-blue" type="button" data-pop-event="18" data-pop-clickable="1">NEXT LOOK</button>
+        <div class="pop-shell-card">
+          <div class="pop-shell-header">
+            <h2 class="pop-shell-title">Costumizer</h2>
+            <span style="font-family:'BillyBold',sans-serif;font-size:14px;color:#E0F2FE;">Look: <strong id="popCostumeName" style="color:#FFFFFF;">Poptropican</strong></span>
+            <button class="pop-close-x-btn pop-shell-close" type="button" title="Close Costumizer" aria-label="Close Costumizer" data-pop-event="13" data-pop-clickable="1">X</button>
           </div>
-          <div class="pop-modal-actions">
+          <div id="popCostumizerTabs" class="pop-shell-tabs" role="tablist" aria-label="Costumizer Sections">
+            <button type="button" class="pop-shell-tab is-active" data-costume-tab="outfits" data-pop-clickable="1">Outfits</button>
+            <button type="button" class="pop-shell-tab" data-costume-tab="skin" data-pop-clickable="1">Skin</button>
+            <button type="button" class="pop-shell-tab" data-costume-tab="hair" data-pop-clickable="1">Hair</button>
+            <button type="button" class="pop-shell-tab" data-costume-tab="style" data-pop-clickable="1">Style</button>
+          </div>
+          <div class="pop-shell-body">
+            <div id="popCostumeTabOutfits"></div>
+            <div id="popCostumeTabSkin" style="display:none;"></div>
+            <div id="popCostumeTabHair" style="display:none;"></div>
+            <div id="popCostumeTabStyle" style="display:none;"></div>
+          </div>
+          <div class="pop-shell-footer">
+            <div style="display:inline-flex;gap:8px;">
+              <button class="pop-btn-sm" type="button" data-pop-event="17" data-pop-clickable="1">PREV</button>
+              <button class="pop-btn-sm" type="button" data-pop-event="18" data-pop-clickable="1">NEXT</button>
+            </div>
             <button class="pop-btn-green" type="button" data-pop-event="13" data-pop-clickable="1">DONE</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Friends Modal (event 19) -->
+      <div id="popFriendsModal" class="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Friends">
+        <div class="pop-shell-card is-compact">
+          <div class="pop-shell-header">
+            <h2 class="pop-shell-title">Friends</h2>
+            <button class="pop-close-x-btn pop-shell-close" type="button" title="Close Friends" aria-label="Close Friends" data-pop-event="13" data-pop-clickable="1">X</button>
+          </div>
+          <div class="pop-shell-body">
+            <div id="popFriendsNotice" class="pop-store-notice" style="display:none;"></div>
+            <div class="pop-friend-add-row">
+              <input id="popFriendInput" class="pop-store-search" type="text" placeholder="Enter friend username..." aria-label="Friend username" />
+              <button id="popFriendAddBtn" class="pop-btn-sm is-green" type="button" data-pop-clickable="1">ADD FRIEND</button>
+            </div>
+            <div id="popFriendsList"></div>
+          </div>
+          <div class="pop-shell-footer">
+            <span id="popFriendsStatus" style="font-family:'BillyBold',sans-serif;font-size:13px;color:#3B6092;"></span>
+            <button class="pop-btn-blue" type="button" data-pop-event="13" data-pop-clickable="1">CLOSE</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Settings Modal (event 31) -->
+      <div id="popSettingsModal" class="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Settings">
+        <div class="pop-shell-card is-compact">
+          <div class="pop-shell-header">
+            <h2 class="pop-shell-title">Settings</h2>
+            <button class="pop-close-x-btn pop-shell-close" type="button" title="Close Settings" aria-label="Close Settings" data-pop-event="13" data-pop-clickable="1">X</button>
+          </div>
+          <div class="pop-shell-body">
+            <div class="pop-setting-row">
+              <span>Music</span>
+              <div class="pop-setting-controls">
+                <button id="popSetMusicToggle" class="pop-btn-sm" type="button" data-pop-clickable="1">ON</button>
+                <input id="popSetMusicVol" class="pop-setting-slider" type="range" min="0" max="100" value="65" aria-label="Music volume" />
+              </div>
+            </div>
+            <div class="pop-setting-row">
+              <span>Sound Effects</span>
+              <div class="pop-setting-controls">
+                <button id="popSetSfxToggle" class="pop-btn-sm" type="button" data-pop-clickable="1">ON</button>
+                <input id="popSetSfxVol" class="pop-setting-slider" type="range" min="0" max="100" value="65" aria-label="Sound effects volume" />
+              </div>
+            </div>
+            <div class="pop-setting-row">
+              <span>Display</span>
+              <div class="pop-setting-controls">
+                <button id="popSetFullscreenBtn" class="pop-btn-sm" type="button" data-pop-clickable="1">FULLSCREEN</button>
+              </div>
+            </div>
+            <div class="pop-setting-row">
+              <span>Account: <strong id="popSetAccountLabel">Guest</strong></span>
+              <div class="pop-setting-controls">
+                <button id="popSetAccountBtn" class="pop-btn-sm is-green" type="button" data-pop-clickable="1">SAVE / LOG IN</button>
+              </div>
+            </div>
+          </div>
+          <div class="pop-shell-footer">
+            <button id="popSetLogoutBtn" class="pop-btn-sm is-red" type="button" data-pop-clickable="1">LOG OUT / TITLE</button>
+            <button class="pop-btn-blue" type="button" data-pop-event="13" data-pop-clickable="1">DONE</button>
           </div>
         </div>
       </div>
@@ -1831,7 +2561,7 @@
     </svg>
   </div>
 
-  <script src="popc.js?v=20261209e"></script>
+  <script src="popc.js?v=20261209g"></script>
   <script>
     (function () {
       'use strict';
@@ -2036,8 +2766,14 @@
         return '';
       }
 
+      var musicMuted = false;
+      var sfxMuted = false;
+      var musicVolScale = 0.65;
+      var sfxVolScale = 0.65;
+
       function getMusicVolume(relPath) {
-        return (relPath && relPath.indexOf('poptropica_menu_theme') !== -1) ? 0.55 : 0.65;
+        var base = (relPath && relPath.indexOf('poptropica_menu_theme') !== -1) ? 0.85 : 1.0;
+        return Math.max(0, Math.min(1, base * musicVolScale));
       }
 
       function fadeOutAndStop(audioEl) {
@@ -2167,10 +2903,11 @@
       window.addEventListener('keydown', unlockAudio, { capture: true, passive: true });
 
       window.popcPlaySfx = function (sfxPath, volume) {
-        if (soundMuted) return;
+        if (soundMuted || sfxMuted) return;
         var norm = normalizeSoundPath(sfxPath, 'effects');
         if (!norm) return;
-        var vol = (typeof volume === 'number' && volume >= 0 && volume <= 1) ? volume : 0.65;
+        var rawVol = (typeof volume === 'number' && volume >= 0 && volume <= 1) ? volume : 0.65;
+        var vol = Math.max(0, Math.min(1, rawVol * (sfxVolScale / 0.65)));
 
         function playSfxUrl(rel, isFallback) {
           var url = cfg.assetBase + 'resources/sound/' + rel;
@@ -2223,12 +2960,14 @@
           window.popcPlaySfx(isOpen ? 'effects/ui_close_cancel.mp3' : 'effects/ui_open_bag.mp3', 0.65);
           return;
         }
-        if (evId === 10 || evId === 11 || evId === 14 || evId === 16) {
+        if (evId === 10 || evId === 11 || evId === 14 || evId === 16 || evId === 19 || evId === 31) {
           var modalMap = {
             10: 'popMapModal',
-            11: 'popBackpackModal',
+            11: 'popStoreModal',
             14: 'popQuestsModal',
-            16: 'popCostumizerModal'
+            16: 'popCostumizerModal',
+            19: 'popFriendsModal',
+            31: 'popSettingsModal'
           };
           var mEl = document.getElementById(modalMap[evId]);
           var alreadyOpen = !!(mEl && mEl.style.display && mEl.style.display !== 'none');
@@ -2238,17 +2977,28 @@
         window.popcPlaySfx('effects/ui_button_click.mp3', 0.65);
       }
 
-      window.popcSetMuted = function (muted) {
-        soundMuted = !!muted;
+      function applyAudioState() {
+        var effectiveMusicMute = soundMuted || musicMuted;
         if (bgMusic) {
-          bgMusic.muted = soundMuted;
-          if (soundMuted) bgMusic.pause();
+          bgMusic.muted = effectiveMusicMute;
+          bgMusic.volume = getMusicVolume(currentMusicRel);
+          if (effectiveMusicMute) bgMusic.pause();
           else if (audioUnlocked) bgMusic.play().catch(function () {});
-        } else if (!soundMuted && audioUnlocked && (pendingMusicTrack || currentMusicRel)) {
+        } else if (!effectiveMusicMute && audioUnlocked && (pendingMusicTrack || currentMusicRel)) {
           startMusicTrack(pendingMusicTrack || currentMusicRel, false);
         }
         var btn = document.getElementById('popHudSoundBtn');
-        if (btn) btn.classList.toggle('is-muted', soundMuted);
+        if (btn) btn.classList.toggle('is-muted', soundMuted || (musicMuted && sfxMuted));
+      }
+
+      window.popcSetMuted = function (muted) {
+        soundMuted = !!muted;
+        if (!soundMuted) {
+          musicMuted = false;
+          sfxMuted = false;
+        }
+        applyAudioState();
+        if (typeof syncSettingsUi === 'function') syncSettingsUi();
       };
 
       window.popcPlayMusic = function (relPath) {
@@ -2365,15 +3115,17 @@
       }
 
       window.popcRequestAvatarPart = function (slot, partName) {
-        if (!mod || !cLoadPartGaf || !slot || !partName) return;
+        if (!mod || !cLoadPartGaf || !slot || !partName) return Promise.resolve();
         var key = slot + '/' + partName;
-        if (partCache.has(key)) return;
-        partCache.set(key, { status: 'loading' });
+        var existing = partCache.get(key);
+        if (existing) {
+          return existing.promise || Promise.resolve();
+        }
 
         var url = cfg.assetBase + 'resources/assets/entity/character/' +
           encodeURIComponent(slot) + '/' + encodeURIComponent(partName) + '.zip';
 
-        fetch(url).then(function (res) {
+        var reqPromise = fetch(url).then(function (res) {
           if (!res.ok) throw new Error('HTTP ' + res.status);
           return res.arrayBuffer();
         }).then(function (ab) {
@@ -2403,9 +3155,12 @@
         }).catch(function () {
           partCache.set(key, { status: 'missing' });
           if (slot === 'mouth' && partName !== '1') {
-            window.popcRequestAvatarPart('mouth', '1');
+            return window.popcRequestAvatarPart('mouth', '1');
           }
         });
+
+        partCache.set(key, { status: 'loading', promise: reqPromise });
+        return reqPromise;
       };
 
       window.popcDrawAvatarPart = function (
@@ -2452,19 +3207,67 @@
       var gameCard = document.getElementById('popGameCard');
       var cursorEl = document.getElementById('popCursor');
       var curTargetSvg = cursorEl ? cursorEl.querySelector('.cur-target') : null;
+      var titleScreenEl = document.getElementById('popTitleScreen');
+      var loadingOverlayEl = document.getElementById('popLoadingOverlay');
+      var bootSplashEl = document.getElementById('popBootSplash');
+      var modalBackdropEls = document.querySelectorAll('.pop-modal-backdrop');
       var cCursorMode = 0;
+      var navMode = 0;
       var navAngleDeg = 0;
       var navDistScale = 1.0;
+      var isSceneLoading = false;
       var hoverClickable = false;
       var lastHoverEl = null;
+      var hasPointerPos = false;
+      var lastPointerX = 0;
+      var lastPointerY = 0;
+
+      function isAnyModalOpen() {
+        for (var i = 0; i < modalBackdropEls.length; i++) {
+          var d = modalBackdropEls[i].style.display;
+          if (d && d !== 'none') return true;
+        }
+        return false;
+      }
+
+      function isWorldScreenActive() {
+        if (isSceneLoading) return false;
+        if (bootSplashEl && bootSplashEl.style.display !== 'none') return false;
+        if (loadingOverlayEl && loadingOverlayEl.style.display && loadingOverlayEl.style.display !== 'none') return false;
+        if (titleScreenEl && titleScreenEl.style.display !== 'none') return false;
+        if (isAnyModalOpen()) return false;
+        return true;
+      }
+
+      function positionCursorAt(x, y, mode) {
+        if (!cursorEl) return;
+        var ox = (mode === 2 || mode === 3) ? -20 : (mode === 1 ? -12 : -4);
+        var oy = (mode === 2 || mode === 3) ? -20 : -4;
+        cursorEl.style.transform = 'translate(' + (x + ox) + 'px,' + (y + oy) + 'px)';
+      }
 
       function updateCursorVisual() {
         if (!cursorEl) return;
-        var mode = (cCursorMode === 2) ? 2 : (hoverClickable ? 1 : cCursorMode);
+        var loadingNow = isSceneLoading ||
+          (cCursorMode === 2) ||
+          (loadingOverlayEl && loadingOverlayEl.style.display && loadingOverlayEl.style.display !== 'none');
+        var mode = 0;
+        if (loadingNow) {
+          mode = 2;
+        } else if (hoverClickable || cCursorMode === 1) {
+          mode = 1;
+        } else if (isWorldScreenActive() && navMode > 0) {
+          mode = 3;
+        } else {
+          mode = 0;
+        }
         cursorEl.setAttribute('data-mode', String(mode));
         if (curTargetSvg && mode === 3) {
           curTargetSvg.style.transform =
             'rotate(' + navAngleDeg.toFixed(1) + 'deg) scale(' + navDistScale.toFixed(3) + ')';
+        }
+        if (hasPointerPos) {
+          positionCursorAt(lastPointerX, lastPointerY, mode);
         }
       }
 
@@ -2474,12 +3277,12 @@
       };
 
       window.popcUpdateNavCursor = function (mode, angleDeg, distScale) {
-        cCursorMode = mode | 0;
+        navMode = mode | 0;
         if (typeof angleDeg === 'number' && isFinite(angleDeg)) {
           navAngleDeg = angleDeg;
         }
         if (typeof distScale === 'number' && isFinite(distScale) && distScale > 0) {
-          navDistScale = Math.max(0.75, Math.min(1.3, distScale));
+          navDistScale = Math.max(0.85, Math.min(1.25, 0.85 + distScale * 0.08));
         } else {
           navDistScale = 1.0;
         }
@@ -2492,15 +3295,17 @@
         });
         gameCard.addEventListener('pointerleave', function () {
           cursorEl.style.display = 'none';
+          hasPointerPos = false;
           hoverClickable = false;
           lastHoverEl = null;
         });
         gameCard.addEventListener('pointermove', function (e) {
           cursorEl.style.display = 'block';
+          hasPointerPos = true;
+          lastPointerX = e.clientX;
+          lastPointerY = e.clientY;
           var mode = Number(cursorEl.getAttribute('data-mode') || '0');
-          var ox = (mode === 2 || mode === 3) ? -20 : (mode === 1 ? -12 : -4);
-          var oy = (mode === 2 || mode === 3) ? -20 : -4;
-          cursorEl.style.transform = 'translate(' + (e.clientX + ox) + 'px,' + (e.clientY + oy) + 'px)';
+          positionCursorAt(e.clientX, e.clientY, mode);
 
           var hoverEl = e.target && e.target.closest ? e.target.closest('[data-pop-clickable="1"]') : null;
           var isClick = !!hoverEl;
@@ -2523,51 +3328,179 @@
        * ===================================================================== */
       var MAP_PAGES = [
         [
-          { name: 'Home',        ev: 20, badge: 'H',  color: '#228BE6' },
-          { name: 'Jade Scarab', ev: 27, badge: 'JS', color: '#2B8A3E' }
+          { id: 'hub', name: 'Home', startScene: 'homeHub', sub: 'Central Hub', diff: 1,
+            desc: 'Meet Amelia, visit your Clubhouse, browse the Store, and launch your blimp to every Poptropica island.' },
+          { id: 'jadeScarab', name: 'Jade Scarab', startScene: 'mainStreet', sub: 'Adventure Island', diff: 2,
+            desc: 'Track down the stolen Jade Scarab across desert villages, ancient tombs, and museum vaults.' }
         ],
         [
-          { name: 'Fairytale',   ev: 24, badge: 'FT', color: '#AE3EC9' },
-          { name: 'Goofball',    ev: 25, badge: 'GB', color: '#F76707' },
-          { name: 'Deep Dive 1', ev: 0,  badge: 'D1', color: '#1098AD' },
-          { name: 'Deep Dive 2', ev: 0,  badge: 'D2', color: '#0B7285' }
+          { id: 'fairytale', name: 'Fairytale', startScene: 'mainStreet', sub: 'Storybook Island', diff: 2,
+            desc: 'Step into classic fables gone sideways and help Red Riding Hood, Rumplestiltskin, and the royal court.' },
+          { id: 'goofball', name: 'Goofball', startScene: 'mainStreet', sub: 'Comedy Island', diff: 2,
+            desc: 'Bring color and laughs back to Dullsville by uncovering what split the town from Goofside.' },
+          { id: 'deepDive1', name: 'Deep Dive 1', startScene: 'ship', sub: 'Mission Atlantis, Episode 1', diff: 2,
+            desc: 'Board the research vessel and descend into the abyss to photograph deep-sea creatures.' },
+          { id: 'deepDive2', name: 'Deep Dive 2', startScene: 'pipeRoom', sub: 'Mission Atlantis, Episode 2', diff: 3,
+            desc: 'Navigate the submerged alien fortress and evade its underwater guardians.' }
         ],
         [
-          { name: 'Survival 1',  ev: 0,  badge: 'S1', color: '#2F9E44' },
-          { name: 'Survival 2',  ev: 0,  badge: 'S2', color: '#5C940D' },
-          { name: 'Survival 3',  ev: 0,  badge: 'S3', color: '#37B24D' },
-          { name: 'Survival 4',  ev: 0,  badge: 'S4', color: '#2B8A3E' }
+          { id: 'survival1', name: 'Survival 1', startScene: 'woods', sub: 'Crash Landing', diff: 2,
+            desc: 'Stranded in the frozen wilderness after a blimp crash, gather kindling and build a signal fire.' },
+          { id: 'survival2', name: 'Survival 2', startScene: 'fishingHole', sub: 'Hook, Line, and Sinker', diff: 2,
+            desc: 'Craft bait and outsmart the forest wildlife to survive along the icy river.' },
+          { id: 'survival3', name: 'Survival 3', startScene: 'radioTower', sub: 'Distress Signal', diff: 3,
+            desc: 'Climb the mountain ridge, repair the radio tower, and broadcast a call for rescue.' },
+          { id: 'survival4', name: 'Survival 4', startScene: 'grounds', sub: 'Cabin Fever', diff: 3,
+            desc: 'Uncover the truth behind Myron Van Buren and escape his secluded hunting lodge.' }
         ],
         [
-          { name: 'PoptropiCon 1',    ev: 0, badge: 'C1', color: '#E03131' },
-          { name: 'PoptropiCon 2',    ev: 0, badge: 'C2', color: '#D9480F' },
-          { name: 'PoptropiCon 3',    ev: 0, badge: 'C3', color: '#C2255C' },
-          { name: 'Arabian Nights 1', ev: 0, badge: 'A1', color: '#E67700' },
-          { name: 'Arabian Nights 2', ev: 0, badge: 'A2', color: '#B45309' }
+          { id: 'con1', name: 'PoptropiCon 1', startScene: 'center', sub: 'Line Forms Here', diff: 2,
+            desc: 'Assemble a winning superhero costume to get past the doors at PoptropiCon.' },
+          { id: 'con2', name: 'PoptropiCon 2', startScene: 'expo', sub: 'Spoiler Alert', diff: 2,
+            desc: 'Explore the convention floor and reclaim the stolen Mighty Action Force artifacts.' },
+          { id: 'con3', name: 'PoptropiCon 3', startScene: 'hq', sub: 'Reign of Omegon', diff: 3,
+            desc: 'Rally the heroes inside headquarters and stop Omegon from taking over the convention.' },
+          { id: 'arab1', name: 'Arabian Nights 1', startScene: 'bazaar', sub: 'How Bazaar', diff: 2,
+            desc: 'Search the bustling desert bazaar for clues about the forty thieves and their hidden cave.' },
+          { id: 'arab2', name: 'Arabian Nights 2', startScene: 'entrance', sub: 'Lair of Thieves', diff: 3,
+            desc: 'Infiltrate the secret mountain hideout and outwit the leader of the thieves.' }
         ],
         [
-          { name: 'Time Tangled',      ev: 23, badge: 'TT', color: '#5F3DC4' },
-          { name: 'Mythology',         ev: 22, badge: 'MY', color: '#1971C2' },
-          { name: '24 Carrot',         ev: 21, badge: '24', color: '#F08C00' },
-          { name: 'Timmy Failure',     ev: 0,  badge: 'TF', color: '#495057' },
-          { name: 'Poptropica Prison', ev: 26, badge: 'PP', color: '#C92A2A' }
+          { id: 'time', name: 'Time Tangled', startScene: 'mainStreet', sub: 'Classic Island', diff: 2,
+            desc: 'Repair the Future Machine by returning misplaced historical artifacts to their proper eras.' },
+          { id: 'myth', name: 'Mythology', startScene: 'mainStreet', sub: 'Classic Island', diff: 3,
+            desc: 'Retrieve five sacred objects across Greece, the Underworld, and Mount Olympus to stop Zeus.' },
+          { id: 'carrot', name: '24 Carrot', startScene: 'mainStreet', sub: 'Classic Island', diff: 2,
+            desc: 'Investigate the missing carrots and infiltrate Dr. Hare\'s secret factory beneath the town.' },
+          { id: 'timmy', name: 'Timmy Failure', startScene: 'mainStreet', sub: 'Mystery Island', diff: 2,
+            desc: 'Team up with Timmy and Total the polar bear to find the missing Total Mobile.' },
+          { id: 'prison', name: 'Poptropica Prison', startScene: 'mainStreet', sub: 'Escape Island', diff: 3,
+            desc: 'Framed for a museum heist, plan a daring breakout from Pelican Rock Penitentiary.' }
         ]
       ];
 
+      var ISLAND_BY_ID = {};
+      MAP_PAGES.forEach(function (pg) {
+        pg.forEach(function (isl) { ISLAND_BY_ID[isl.id] = isl; });
+      });
+
       var mapPageIndex = 0;
+      var mapModalEl = document.getElementById('popMapModal');
       var mapPageGrid = document.getElementById('popMapPageGrid');
       var mapDotsEl = document.getElementById('popMapDots');
       var mapStatusEl = document.getElementById('popMapStatus');
+      var mapInfoOverlay = document.getElementById('popMapInfoOverlay');
+      var mapInfoTitle = document.getElementById('popMapInfoTitle');
+      var mapInfoSub = document.getElementById('popMapInfoSub');
+      var mapInfoArt = document.getElementById('popMapInfoArt');
+      var mapInfoStars = document.getElementById('popMapInfoStars');
+      var mapInfoDesc = document.getElementById('popMapInfoDesc');
+      var mapInfoPlayBtn = document.getElementById('popMapInfoPlayBtn');
+      var mapInfoBackBtn = document.getElementById('popMapInfoBackBtn');
+      var mapInfoCloseBtn = document.getElementById('popMapInfoCloseBtn');
+      var selectedMapIsland = null;
+      var mapIslandArtCache = new Map();
+
+      function closeMapInfoPopup() {
+        selectedMapIsland = null;
+        if (mapInfoOverlay) mapInfoOverlay.classList.remove('is-open');
+      }
+
+      function openMapInfoPopup(islandId) {
+        var isl = ISLAND_BY_ID[islandId];
+        if (!isl || !mapInfoOverlay) return;
+        selectedMapIsland = isl;
+        if (mapInfoTitle) mapInfoTitle.textContent = isl.name;
+        if (mapInfoSub) mapInfoSub.textContent = isl.sub || 'Poptropica Island';
+        if (mapInfoStars) {
+          var s = '';
+          for (var i = 0; i < 3; i++) s += (i < (isl.diff || 2)) ? '\u2605' : '\u2606';
+          mapInfoStars.textContent = s;
+        }
+        if (mapInfoDesc) mapInfoDesc.textContent = isl.desc || '';
+        if (mapInfoArt) {
+          mapInfoArt.alt = isl.name;
+          var cached = mapIslandArtCache.get(isl.id);
+          if (cached && cached.url) {
+            mapInfoArt.src = cached.url;
+          } else {
+            mapInfoArt.removeAttribute('src');
+            loadIslandMapArt(isl.id).then(function (url) {
+              if (url && selectedMapIsland && selectedMapIsland.id === isl.id && mapInfoArt) {
+                mapInfoArt.src = url;
+              }
+            });
+          }
+        }
+        mapInfoOverlay.classList.add('is-open');
+      }
+
+      function loadIslandMapArt(islandId) {
+        var cached = mapIslandArtCache.get(islandId);
+        if (cached) {
+          return cached.url ? Promise.resolve(cached.url) : cached.promise;
+        }
+        var zipUrl = cfg.assetBase + 'resources/assets/scenes/map/map/islands/' +
+          encodeURIComponent(islandId) + '/island.zip';
+        var p = fetch(zipUrl).then(function (res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.arrayBuffer();
+        }).then(function (ab) {
+          return unzipBundle(ab);
+        }).then(function (entries) {
+          var pngBytes = entries['island/island.png'] || null;
+          if (!pngBytes) {
+            var keys = Object.keys(entries);
+            for (var i = 0; i < keys.length; i++) {
+              if (keys[i].endsWith('.png')) {
+                pngBytes = entries[keys[i]];
+                break;
+              }
+            }
+          }
+          if (!pngBytes) throw new Error('Missing island.png');
+          var objUrl = URL.createObjectURL(new Blob([pngBytes], { type: 'image/png' }));
+          mapIslandArtCache.set(islandId, { url: objUrl });
+          return objUrl;
+        }).catch(function () {
+          mapIslandArtCache.delete(islandId);
+          return '';
+        });
+        mapIslandArtCache.set(islandId, { promise: p });
+        return p;
+      }
+
+      function loadMapPageArtwork(pageIdx) {
+        var items = MAP_PAGES[pageIdx] || [];
+        items.forEach(function (isl) {
+          loadIslandMapArt(isl.id).then(function (objUrl) {
+            if (!objUrl || !mapPageGrid) return;
+            var img = mapPageGrid.querySelector('img[data-map-island="' + isl.id + '"]');
+            if (img) {
+              img.src = objUrl;
+              img.classList.add('is-loaded');
+            }
+          });
+        });
+      }
+
+      function isMapModalVisible() {
+        return !!(mapModalEl && mapModalEl.style.display && mapModalEl.style.display !== 'none');
+      }
 
       function renderMapPage(idx) {
         mapPageIndex = ((idx % MAP_PAGES.length) + MAP_PAGES.length) % MAP_PAGES.length;
+        closeMapInfoPopup();
         if (mapStatusEl) mapStatusEl.style.display = 'none';
         if (mapPageGrid) {
           var items = MAP_PAGES[mapPageIndex];
           mapPageGrid.innerHTML = items.map(function (isl) {
-            var evAttr = isl.ev ? (' data-pop-event="' + isl.ev + '"') : (' data-pop-map-soon="' + isl.name + '"');
-            return '<button type="button" class="pop-map-island-card"' + evAttr + ' data-pop-clickable="1">' +
-              '<span class="pop-map-island-crest" style="background:' + isl.color + '">' + isl.badge + '</span>' +
+            var cached = mapIslandArtCache.get(isl.id);
+            var imgAttrs = (cached && cached.url)
+              ? (' src="' + cached.url + '" class="pop-map-island-art is-loaded"')
+              : ' class="pop-map-island-art"';
+            return '<button type="button" class="pop-map-island-card" data-map-info="' + isl.id + '" data-pop-clickable="1">' +
+              '<span class="pop-map-island-art-wrap"><img' + imgAttrs + ' data-map-island="' + isl.id + '" alt="' + isl.name + '" draggable="false" /></span>' +
               '<span class="pop-map-island-name">' + isl.name + '</span>' +
               '</button>';
           }).join('');
@@ -2578,9 +3511,23 @@
             return '<button type="button" class="' + cls + '" data-map-page="' + di + '" data-pop-clickable="1" aria-label="Map page ' + (di + 1) + '"></button>';
           }).join('');
         }
+        if (isMapModalVisible()) {
+          loadMapPageArtwork(mapPageIndex);
+        }
       }
 
       renderMapPage(0);
+
+      if (mapModalEl && typeof MutationObserver === 'function') {
+        new MutationObserver(function () {
+          if (isMapModalVisible()) {
+            loadMapPageArtwork(mapPageIndex);
+          } else {
+            closeMapInfoPopup();
+          }
+          updateCursorVisual();
+        }).observe(mapModalEl, { attributes: true, attributeFilter: ['style'] });
+      }
 
       var mapPrevBtn = document.getElementById('popMapPrevBtn');
       var mapNextBtn = document.getElementById('popMapNextBtn');
@@ -2604,11 +3551,19 @@
       }
       if (mapPageGrid) {
         mapPageGrid.addEventListener('click', function (e) {
-          var soonBtn = e.target && e.target.closest ? e.target.closest('[data-pop-map-soon]') : null;
-          if (soonBtn && mapStatusEl) {
-            mapStatusEl.textContent = soonBtn.getAttribute('data-pop-map-soon') + ' is coming soon.';
-            mapStatusEl.style.display = 'inline-block';
-          }
+          var card = e.target && e.target.closest ? e.target.closest('[data-map-info]') : null;
+          if (!card) return;
+          openMapInfoPopup(card.getAttribute('data-map-info'));
+        });
+      }
+      if (mapInfoBackBtn) mapInfoBackBtn.addEventListener('click', closeMapInfoPopup);
+      if (mapInfoCloseBtn) mapInfoCloseBtn.addEventListener('click', closeMapInfoPopup);
+      if (mapInfoPlayBtn) {
+        mapInfoPlayBtn.addEventListener('click', function () {
+          if (!selectedMapIsland || !cTravelScene) return;
+          var dst = selectedMapIsland;
+          closeMapInfoPopup();
+          cTravelScene(dst.id, dst.startScene || 'mainStreet');
         });
       }
 
@@ -2716,6 +3671,12 @@
       var cSceneReady = null;
       var cUiEvent = null;
       var cLoginResult = null;
+      var cTravelScene = null;
+      var cGetLookJson = null;
+      var cSetLookPreset = null;
+      var cSetLookColor = null;
+      var cSetLookPart = null;
+      var cLogout = null;
       var cFrame = null;
       var cKey = null;
       var cPointer = null;
@@ -2825,8 +3786,55 @@
         img.src = cfg.assetBase + 'resources/assets/images/transitions/loading_screen_' + num + '.png';
       }
 
+      var NPC_PART_TAGS = [
+        { tag: 'hair',      slot: 'hair' },
+        { tag: 'shirt',     slot: 'shirt' },
+        { tag: 'pants',     slot: 'pants' },
+        { tag: 'facial',    slot: 'facial' },
+        { tag: 'marks',     slot: 'marks' },
+        { tag: 'mouth',     slot: 'mouth' },
+        { tag: 'item',      slot: 'item' },
+        { tag: 'item2',     slot: 'item' },
+        { tag: 'pack',      slot: 'pack' },
+        { tag: 'overshirt', slot: 'overshirt' },
+        { tag: 'overpants', slot: 'overpants' },
+        { tag: 'eyes',      slot: 'eyes' }
+      ];
+
+      function preloadSceneNpcParts(xmlText) {
+        if (!xmlText || !mod || !cLoadPartGaf) return Promise.resolve();
+        var stripped = xmlText.replace(/<!--[\s\S]*?-->/g, '');
+        var seen = new Set();
+        var pending = [];
+        var skinRe = /<skin\b[^>]*>([\s\S]*?)<\/skin>/gi;
+        var skinMatch;
+        while ((skinMatch = skinRe.exec(stripped)) !== null) {
+          var block = skinMatch[1];
+          for (var i = 0; i < NPC_PART_TAGS.length; i++) {
+            var entry = NPC_PART_TAGS[i];
+            var tagRe = new RegExp('<' + entry.tag + '\\b[^>]*>([^<]+)<\\/' + entry.tag + '>', 'i');
+            var m = tagRe.exec(block);
+            if (!m) continue;
+            var val = m[1].trim();
+            if (!val) continue;
+            var lower = val.toLowerCase();
+            if (lower === 'empty' || lower === 'none') continue;
+            var dedupKey = entry.slot + '/' + val;
+            if (seen.has(dedupKey)) continue;
+            seen.add(dedupKey);
+            pending.push(window.popcRequestAvatarPart(entry.slot, val));
+          }
+        }
+        if (pending.length === 0) return Promise.resolve();
+        return Promise.allSettled(pending);
+      }
+
+      window.popcPreloadSceneNpcParts = preloadSceneNpcParts;
+
       window.popcRequestScene = async function (island, sceneName) {
         if (!mod || !cLoadBundle) return;
+        isSceneLoading = true;
+        updateCursorVisual();
         advanceTransitionSplash();
         var loadStart = Date.now();
         var xmlUrl = cfg.assetBase + 'resources/data/scenes/' + encodeURIComponent(island) + '/' + encodeURIComponent(sceneName) + '.bundle.xml';
@@ -2841,6 +3849,9 @@
           var ok = cLoadBundle(island, sceneName, xmlPtr, xmlBytes.length);
           mod._free(xmlPtr);
           if (!ok) throw new Error('XML parse failed');
+
+          var xmlText = new TextDecoder('utf-8').decode(xmlBytes);
+          var npcPartsPromise = preloadSceneNpcParts(xmlText);
 
           window.__popcAtlas = null;
           var hitPayload = null;
@@ -2875,12 +3886,18 @@
               buildCollisionGridFromHitGaf(hitPayload);
             }
           }
+          await Promise.race([
+            npcPartsPromise,
+            new Promise(function (resolve) { setTimeout(resolve, 2500); })
+          ]);
           var elapsed = Date.now() - loadStart;
           if (elapsed < 1200) {
             await new Promise(function (resolve) { setTimeout(resolve, 1200 - elapsed); });
           }
           sceneMusicRequested = false;
+          isSceneLoading = false;
           cSceneReady();
+          updateCursorVisual();
           if (!sceneMusicRequested) {
             var fbTrack = SCENE_MUSIC_FALLBACK[island + '/' + sceneName];
             if (fbTrack) window.popcPlayMusic(fbTrack);
@@ -2888,7 +3905,9 @@
           canvas.focus();
         } catch (err) {
           console.error('[popc] scene load error:', err);
+          isSceneLoading = false;
           cSceneReady();
+          updateCursorVisual();
         }
       };
 
@@ -2910,6 +3929,7 @@
           if (res.ok && params.get('answer') === 'ok') {
             authUser = username;
             authPassHash = hash;
+            refreshAccountState();
             var isl = params.get('island') || 'hub';
             var room = params.get('last_room') || 'homeHub';
             if (room.indexOf('.') !== -1) {
@@ -2940,28 +3960,785 @@
         }).catch(function () {});
       };
 
+      var lastQuestState = { island: 'hub', scene: 'homeHub', amelia_done: 0, events: [] };
+      var activeQuestTab = 'quests';
+
       window.popcSyncQuests = function (jsonStr) {
-        var list = document.getElementById('popQuestsList');
-        if (!list) return;
-        var data = { island: 'hub', scene: 'homeHub', amelia_done: 0, events: [] };
-        try { data = JSON.parse(jsonStr); } catch (_) {}
-        var html = '';
-        html += '<div class="pop-quest-row"><span>Home Island: Meet Amelia</span>' +
-          '<span class="pop-quest-badge ' + (data.amelia_done ? 'is-done' : '') + '">' +
-          (data.amelia_done ? 'COMPLETE' : 'ACTIVE') + '</span></div>';
-        html += '<div class="pop-quest-row"><span>Current Location: ' +
-          String(data.island || 'hub') + ' / ' + String(data.scene || 'homeHub') +
-          '</span><span class="pop-quest-badge">EXPLORING</span></div>';
-        var evs = Array.isArray(data.events) ? data.events : [];
-        for (var i = 0; i < evs.length; i++) {
-          var ev = String(evs[i]);
-          if (ev === 'talk_amelia' || ev === 'talk_amelia_done') continue;
-          html += '<div class="pop-quest-row"><span>' +
-            ev.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/_/g, ' ') +
-            '</span><span class="pop-quest-badge is-done">DONE</span></div>';
-        }
-        list.innerHTML = html;
+        try { lastQuestState = JSON.parse(jsonStr); } catch (_) {}
+        renderQuestsAndBackpack();
       };
+
+      /* =====================================================================
+       * Store, Inventory/Quests, Costumizer, Friends, and Settings Modals
+       * ===================================================================== */
+      var storeModalEl = document.getElementById('popStoreModal');
+      var storeBalanceEl = document.getElementById('popStoreBalance');
+      var storeNoticeEl = document.getElementById('popStoreNotice');
+      var storeSearchEl = document.getElementById('popStoreSearch');
+      var storeCountEl = document.getElementById('popStoreCount');
+      var storeGridEl = document.getElementById('popStoreGrid');
+      var storePrevBtn = document.getElementById('popStorePrevBtn');
+      var storeNextBtn = document.getElementById('popStoreNextBtn');
+      var storePageLabel = document.getElementById('popStorePageLabel');
+      var storeTabsEl = document.getElementById('popStoreTabs');
+
+      var storeCatalog = [];
+      var storeCatalogById = {};
+      var storeCatalogLoaded = false;
+      var storeCategory = 'all';
+      var storeQuery = '';
+      var storePage = 0;
+      var STORE_PAGE_SIZE = 12;
+      var userCredits = 0;
+      var ownedItemIds = new Set();
+      var storeArtCache = new Map();
+
+      var STORE_FALLBACK_SVG =
+        'data:image/svg+xml,' + encodeURIComponent(
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
+          '<rect x="6" y="10" width="52" height="44" rx="10" fill="#E7F5FF" stroke="#1C8CF8" stroke-width="3"/>' +
+          '<circle cx="32" cy="32" r="14" fill="#40C057" stroke="#14532D" stroke-width="2.5"/>' +
+          '<text x="32" y="38" text-anchor="middle" fill="#14532D" font-family="sans-serif" font-size="18" font-weight="700">P</text>' +
+          '</svg>'
+        );
+
+      function classifyStoreBucket(bucketKey, name) {
+        if (bucketKey === '2003' || bucketKey === '2004' || bucketKey === '2011') return 'powers';
+        if (bucketKey === '2012' || bucketKey === '2014' || bucketKey === '2015' || bucketKey === '2016') return 'items';
+        var lower = String(name || '').toLowerCase();
+        if (lower.indexOf('power') !== -1 || lower.indexOf('prank') !== -1 || lower.indexOf('follower') !== -1 || lower.indexOf('rider') !== -1) {
+          return 'powers';
+        }
+        return 'costumes';
+      }
+
+      function fetchStoreCatalog() {
+        if (storeCatalogLoaded) return Promise.resolve(storeCatalog);
+        return fetch(cfg.apiBase + '/list_redeemable_items.php', { cache: 'no-store' })
+          .then(function (r) { return r.ok ? r.text() : ''; })
+          .then(function (text) {
+            var brace = text.indexOf('{');
+            if (brace < 0) return [];
+            var raw = JSON.parse(text.slice(brace));
+            var byId = {};
+            var list = [];
+            Object.keys(raw).forEach(function (bucketKey) {
+              var arr = raw[bucketKey];
+              if (!Array.isArray(arr)) return;
+              for (var i = 0; i < arr.length; i++) {
+                var it = arr[i];
+                if (!it || !it.id) continue;
+                var id = String(it.id);
+                if (byId[id]) continue;
+                var cleanName = String(it.name || ('Item ' + id)).replace(/_/g, ' ');
+                var item = {
+                  id: id,
+                  name: cleanName,
+                  price: Math.max(0, parseInt(it.price || '0', 10) || 0),
+                  category: classifyStoreBucket(bucketKey, cleanName)
+                };
+                byId[id] = item;
+                list.push(item);
+              }
+            });
+            storeCatalog = list;
+            storeCatalogById = byId;
+            storeCatalogLoaded = true;
+            return list;
+          })
+          .catch(function () { return []; });
+      }
+
+      function loadStoreItemArt(itemId) {
+        var cached = storeArtCache.get(itemId);
+        if (cached) {
+          return cached.url ? Promise.resolve(cached.url) : cached.promise;
+        }
+        var pngUrl = cfg.assetBase + 'resources/assets/items/store/item' + encodeURIComponent(itemId) + '.png';
+        var zipUrl = cfg.assetBase + 'resources/assets/items/store/item' + encodeURIComponent(itemId) + '.zip';
+        var p = fetch(pngUrl).then(function (res) {
+          if (res.ok) {
+            storeArtCache.set(itemId, { url: pngUrl });
+            return pngUrl;
+          }
+          return fetch(zipUrl).then(function (zres) {
+            if (!zres.ok) throw new Error('404');
+            return zres.arrayBuffer();
+          }).then(function (ab) {
+            return unzipBundle(ab);
+          }).then(function (entries) {
+            var keys = Object.keys(entries);
+            for (var i = 0; i < keys.length; i++) {
+              if (keys[i].endsWith('.png')) {
+                var objUrl = URL.createObjectURL(new Blob([entries[keys[i]]], { type: 'image/png' }));
+                storeArtCache.set(itemId, { url: objUrl });
+                return objUrl;
+              }
+            }
+            throw new Error('No png');
+          });
+        }).catch(function () {
+          storeArtCache.set(itemId, { url: STORE_FALLBACK_SVG });
+          return STORE_FALLBACK_SVG;
+        });
+        storeArtCache.set(itemId, { promise: p });
+        return p;
+      }
+
+      function postAuthForm(endpoint, extraParams) {
+        var parts = [
+          'login=' + encodeURIComponent(authUser),
+          'pass_hash=' + encodeURIComponent(authPassHash)
+        ];
+        if (extraParams) {
+          Object.keys(extraParams).forEach(function (k) {
+            parts.push(encodeURIComponent(k) + '=' + encodeURIComponent(extraParams[k]));
+          });
+        }
+        return fetch(cfg.apiBase + endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: parts.join('&')
+        });
+      }
+
+      function refreshWalletBalance() {
+        if (!authUser || !authPassHash) {
+          userCredits = 0;
+          if (storeBalanceEl) storeBalanceEl.textContent = '0';
+          return Promise.resolve();
+        }
+        return postAuthForm('/wallet/balance')
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (j) {
+            if (j && j.answer === 'ok' && typeof j.credits === 'number') {
+              userCredits = j.credits;
+              if (storeBalanceEl) storeBalanceEl.textContent = String(userCredits);
+            }
+          })
+          .catch(function () {});
+      }
+
+      function refreshOwnedItems() {
+        if (!authUser || !authPassHash) {
+          return Promise.resolve();
+        }
+        return postAuthForm('/list_items.php')
+          .then(function (r) { return r.ok ? r.text() : ''; })
+          .then(function (txt) {
+            var params = new URLSearchParams(txt);
+            var jStr = params.get('json');
+            if (jStr) {
+              var obj = JSON.parse(jStr);
+              Object.keys(obj).forEach(function (id) { ownedItemIds.add(String(id)); });
+            }
+          })
+          .catch(function () {});
+      }
+
+      function refreshAccountState() {
+        refreshWalletBalance();
+        refreshOwnedItems().then(function () {
+          renderStoreGrid();
+          renderQuestsAndBackpack();
+        });
+        syncSettingsUi();
+      }
+
+      function setStoreNotice(msg, showLoginBtn) {
+        if (!storeNoticeEl) return;
+        if (!msg) {
+          storeNoticeEl.style.display = 'none';
+          storeNoticeEl.innerHTML = '';
+          return;
+        }
+        storeNoticeEl.style.display = 'flex';
+        storeNoticeEl.innerHTML = '<span>' + escapeHtml(msg) + '</span>' +
+          (showLoginBtn ? '<button type="button" class="pop-btn-sm is-green" data-store-login="1" data-pop-clickable="1">SAVE / LOG IN</button>' : '');
+      }
+
+      function getFilteredStoreItems() {
+        var q = storeQuery.trim().toLowerCase();
+        return storeCatalog.filter(function (it) {
+          if (storeCategory !== 'all' && it.category !== storeCategory) return false;
+          if (q && it.name.toLowerCase().indexOf(q) === -1 && it.id.indexOf(q) === -1) return false;
+          return true;
+        });
+      }
+
+      function renderStoreGrid() {
+        if (!storeGridEl) return;
+        if (storeBalanceEl) storeBalanceEl.textContent = String(userCredits);
+        var filtered = getFilteredStoreItems();
+        var totalPages = Math.max(1, Math.ceil(filtered.length / STORE_PAGE_SIZE));
+        if (storePage >= totalPages) storePage = totalPages - 1;
+        if (storePage < 0) storePage = 0;
+
+        if (storeCountEl) storeCountEl.textContent = filtered.length + ' items';
+        if (storePageLabel) storePageLabel.textContent = 'Page ' + (storePage + 1) + ' / ' + totalPages;
+        if (storePrevBtn) storePrevBtn.disabled = (storePage <= 0);
+        if (storeNextBtn) storeNextBtn.disabled = (storePage >= totalPages - 1);
+
+        var slice = filtered.slice(storePage * STORE_PAGE_SIZE, (storePage + 1) * STORE_PAGE_SIZE);
+        if (slice.length === 0) {
+          storeGridEl.innerHTML = '<div class="pop-empty-state" style="grid-column:1/-1;">No matching items found in the Poptropica Store.</div>';
+          return;
+        }
+
+        storeGridEl.innerHTML = slice.map(function (it) {
+          var owned = ownedItemIds.has(it.id);
+          var cached = storeArtCache.get(it.id);
+          var src = (cached && cached.url) ? cached.url : STORE_FALLBACK_SVG;
+          var priceText = it.price > 0 ? String(it.price) : 'FREE';
+          return '<div class="pop-store-card">' +
+            '<div class="pop-store-art-wrap"><img class="pop-store-art" data-store-art="' + escapeHtml(it.id) + '" src="' + src + '" alt="' + escapeHtml(it.name) + '" draggable="false" /></div>' +
+            '<div class="pop-store-name">' + escapeHtml(it.name) + '</div>' +
+            '<div class="pop-store-price">' +
+              '<svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">' +
+                '<circle cx="10" cy="10" r="8.5" fill="#40C057" stroke="#14532D" stroke-width="1.6"/>' +
+                '<text x="10" y="13.8" text-anchor="middle" fill="#14532D" font-family="\'CreativeBlock BB\',sans-serif" font-size="10" font-weight="700">P</text>' +
+              '</svg>' +
+              '<span>' + priceText + '</span>' +
+            '</div>' +
+            '<button type="button" class="pop-store-buy-btn' + (owned ? ' is-owned' : '') + '" data-store-buy="' + escapeHtml(it.id) + '" data-pop-clickable="1"' + (owned ? ' disabled' : '') + '>' +
+              (owned ? 'OWNED' : 'BUY') +
+            '</button>' +
+          '</div>';
+        }).join('');
+
+        slice.forEach(function (it) {
+          loadStoreItemArt(it.id).then(function (url) {
+            if (!url || !storeGridEl) return;
+            var img = storeGridEl.querySelector('img[data-store-art="' + it.id + '"]');
+            if (img) img.src = url;
+          });
+        });
+      }
+
+      function openStoreModalRefresh() {
+        if (!authUser || !authPassHash) {
+          setStoreNotice('Log in or create an account to save credits and purchase items.', true);
+        } else {
+          setStoreNotice('', false);
+        }
+        Promise.all([fetchStoreCatalog(), refreshWalletBalance(), refreshOwnedItems()]).then(function () {
+          renderStoreGrid();
+        });
+      }
+
+      if (storeTabsEl) {
+        storeTabsEl.addEventListener('click', function (e) {
+          var tab = e.target && e.target.closest ? e.target.closest('[data-store-cat]') : null;
+          if (!tab) return;
+          storeCategory = tab.getAttribute('data-store-cat') || 'all';
+          storePage = 0;
+          var allTabs = storeTabsEl.querySelectorAll('[data-store-cat]');
+          for (var i = 0; i < allTabs.length; i++) {
+            allTabs[i].classList.toggle('is-active', allTabs[i] === tab);
+          }
+          renderStoreGrid();
+        });
+      }
+      if (storeSearchEl) {
+        storeSearchEl.addEventListener('input', function () {
+          storeQuery = storeSearchEl.value || '';
+          storePage = 0;
+          renderStoreGrid();
+        });
+      }
+      if (storePrevBtn) storePrevBtn.addEventListener('click', function () { storePage--; renderStoreGrid(); });
+      if (storeNextBtn) storeNextBtn.addEventListener('click', function () { storePage++; renderStoreGrid(); });
+      if (storeNoticeEl) {
+        storeNoticeEl.addEventListener('click', function (e) {
+          if (e.target && e.target.closest && e.target.closest('[data-store-login]')) {
+            setLoginModalMode(true);
+            if (cUiEvent) cUiEvent(2);
+          }
+        });
+      }
+      if (storeGridEl) {
+        storeGridEl.addEventListener('click', function (e) {
+          var btn = e.target && e.target.closest ? e.target.closest('[data-store-buy]') : null;
+          if (!btn || btn.disabled) return;
+          var itemId = btn.getAttribute('data-store-buy');
+          var item = storeCatalogById[itemId];
+          if (!item) return;
+          if (!authUser || !authPassHash) {
+            setStoreNotice('Sign in or save your account to purchase "' + item.name + '".', true);
+            return;
+          }
+          btn.disabled = true;
+          btn.textContent = '...';
+          postAuthForm('/redeem_credits.php', { item_id: item.id, cost: String(item.price) })
+            .then(function (r) { return r.text(); })
+            .then(function (txt) {
+              var params = new URLSearchParams(txt);
+              var ans = params.get('answer');
+              var newCreds = parseInt(params.get('credits') || '', 10);
+              if (!isNaN(newCreds)) {
+                userCredits = newCreds;
+                if (storeBalanceEl) storeBalanceEl.textContent = String(userCredits);
+              }
+              if (ans === 'ok') {
+                ownedItemIds.add(item.id);
+                setStoreNotice('Purchased ' + item.name + '! Check your Purchased tab in Quests & Backpack.', false);
+                renderStoreGrid();
+                renderQuestsAndBackpack();
+              } else {
+                setStoreNotice(params.get('message') || 'Purchase failed (' + (ans || 'error') + ').', false);
+                btn.disabled = false;
+                btn.textContent = 'BUY';
+              }
+            })
+            .catch(function () {
+              setStoreNotice('Store request failed. Check your connection.', false);
+              btn.disabled = false;
+              btn.textContent = 'BUY';
+            });
+        });
+      }
+
+      /* Quests & Backpack Tabs */
+      var questsModalEl = document.getElementById('popQuestsModal');
+      var questsTabsEl = document.getElementById('popQuestsTabs');
+      var questsTabQuests = document.getElementById('popQuestsTabQuests');
+      var questsTabBackpack = document.getElementById('popQuestsTabBackpack');
+      var questsTabPurchased = document.getElementById('popQuestsTabPurchased');
+
+      function renderQuestsAndBackpack() {
+        var islInfo = ISLAND_BY_ID[lastQuestState.island] || { name: lastQuestState.island || 'Home' };
+        if (questsTabQuests) {
+          var qHtml = '';
+          qHtml += '<div class="pop-quest-row"><span>Active Island: ' + escapeHtml(islInfo.name) + ' (' + escapeHtml(lastQuestState.scene || 'homeHub') + ')</span>' +
+            '<span class="pop-quest-badge">ACTIVE</span></div>';
+          qHtml += '<div class="pop-quest-row"><span>Home Island: Talk to Amelia</span>' +
+            '<span class="pop-quest-badge ' + (lastQuestState.amelia_done ? 'is-done' : '') + '">' +
+            (lastQuestState.amelia_done ? 'COMPLETE' : 'IN PROGRESS') + '</span></div>';
+          var evs = Array.isArray(lastQuestState.events) ? lastQuestState.events : [];
+          for (var i = 0; i < evs.length; i++) {
+            var ev = String(evs[i]);
+            if (ev === 'talk_amelia' || ev === 'talk_amelia_done') continue;
+            qHtml += '<div class="pop-quest-row"><span>' +
+              escapeHtml(ev.replace(/_/g, ' ')) +
+              '</span><span class="pop-quest-badge is-done">DONE</span></div>';
+          }
+          questsTabQuests.innerHTML = qHtml;
+        }
+
+        var ownedArr = Array.from(ownedItemIds);
+        var questItems = ownedArr.filter(function (id) { return !storeCatalogById[id]; });
+        var storeItems = ownedArr.filter(function (id) { return !!storeCatalogById[id]; });
+
+        if (questsTabBackpack) {
+          if (questItems.length === 0) {
+            questsTabBackpack.innerHTML = '<div class="pop-empty-state">No island quest items collected yet. Talk to island characters and pick up clues to fill your backpack.</div>';
+          } else {
+            questsTabBackpack.innerHTML = questItems.map(function (id) {
+              return '<div class="pop-quest-row"><span>Item #' + escapeHtml(id) + '</span><span class="pop-quest-badge is-done">COLLECTED</span></div>';
+            }).join('');
+          }
+        }
+
+        if (questsTabPurchased) {
+          if (storeItems.length === 0) {
+            questsTabPurchased.innerHTML = '<div class="pop-empty-state">No store items purchased yet. Visit the Poptropica Store to pick up costumes, items, and powers.</div>';
+          } else {
+            questsTabPurchased.innerHTML = storeItems.map(function (id) {
+              var item = storeCatalogById[id];
+              return '<div class="pop-quest-row"><span>' + escapeHtml(item ? item.name : ('Store Item #' + id)) + '</span>' +
+                '<span class="pop-quest-badge is-done">OWNED</span></div>';
+            }).join('');
+          }
+        }
+      }
+
+      if (questsTabsEl) {
+        questsTabsEl.addEventListener('click', function (e) {
+          var tab = e.target && e.target.closest ? e.target.closest('[data-quest-tab]') : null;
+          if (!tab) return;
+          activeQuestTab = tab.getAttribute('data-quest-tab') || 'quests';
+          var allTabs = questsTabsEl.querySelectorAll('[data-quest-tab]');
+          for (var i = 0; i < allTabs.length; i++) {
+            allTabs[i].classList.toggle('is-active', allTabs[i] === tab);
+          }
+          if (questsTabQuests) questsTabQuests.style.display = activeQuestTab === 'quests' ? 'flex' : 'none';
+          if (questsTabBackpack) questsTabBackpack.style.display = activeQuestTab === 'backpack' ? 'block' : 'none';
+          if (questsTabPurchased) questsTabPurchased.style.display = activeQuestTab === 'purchased' ? 'block' : 'none';
+          if (activeQuestTab === 'purchased' && !storeCatalogLoaded) {
+            fetchStoreCatalog().then(renderQuestsAndBackpack);
+          }
+        });
+      }
+
+      /* Costumizer Modal */
+      var costumizerModalEl = document.getElementById('popCostumizerModal');
+      var costumizerTabsEl = document.getElementById('popCostumizerTabs');
+      var costumeTabOutfits = document.getElementById('popCostumeTabOutfits');
+      var costumeTabSkin = document.getElementById('popCostumeTabSkin');
+      var costumeTabHair = document.getElementById('popCostumeTabHair');
+      var costumeTabStyle = document.getElementById('popCostumeTabStyle');
+      var activeCostumeTab = 'outfits';
+
+      var POP_SKIN_SWATCHES = [
+        0xFDE7B6, 0xF9D5A7, 0xF4B99F, 0xFFAE92,
+        0xE8A87C, 0xD2996C, 0xB97D4B, 0x8C5D3C,
+        0x745231, 0x52341F, 0xC8E6C9, 0xB3E5FC
+      ];
+      var POP_HAIR_SWATCHES = [
+        0x1F1B18, 0x330F09, 0x513220, 0x7C4A1E,
+        0xB5651D, 0xD49B35, 0xFFC255, 0xF5E096,
+        0xC93B2B, 0x8E44AD, 0x2E86DE, 0xE2E8F0
+      ];
+      var POP_HAIR_STYLES = ['1','2','3','4','5','6','7','8','9','10','11','12','14','15','16','18','20','22','25','28','30','35'];
+      var POP_SHIRT_STYLES = ['1','2','3','4','5','6','7','8','9','10','11','12','13','14','15','16'];
+      var POP_PANTS_STYLES = ['1','2','3','4','5','6','7','8','9','10','11','12','13','14'];
+      var POP_MOUTH_STYLES = ['1','2','10','11','12','13','14','15','16','17','18','19'];
+      var POP_FACIAL_STYLES = ['empty','2','3','4','5','6','7','8'];
+
+      function hexColor(rgb) {
+        return '#' + ((rgb >>> 0) & 0xFFFFFF).toString(16).padStart(6, '0');
+      }
+
+      function renderCostumizer() {
+        if (!cGetLookJson) return;
+        var look = null;
+        try { look = JSON.parse(cGetLookJson()); } catch (_) {}
+        if (!look) return;
+
+        if (costumeTabOutfits) {
+          var qps = Array.isArray(look.quickpicks) ? look.quickpicks : [];
+          costumeTabOutfits.innerHTML = '<div class="pop-costume-grid">' + qps.map(function (qp) {
+            var active = (qp.id === look.id) ? ' is-active' : '';
+            return '<button type="button" class="pop-outfit-btn' + active + '" data-outfit-idx="' + qp.idx + '" data-pop-clickable="1">' +
+              '<span class="pop-outfit-swatches">' +
+                '<span class="pop-outfit-dot" style="background:' + hexColor(qp.skinColor) + '"></span>' +
+                '<span class="pop-outfit-dot" style="background:' + hexColor(qp.hairColor) + '"></span>' +
+              '</span>' +
+              '<span>' + escapeHtml(qp.id) + '</span>' +
+            '</button>';
+          }).join('') + '</div>';
+        }
+
+        if (costumeTabSkin) {
+          costumeTabSkin.innerHTML =
+            '<div class="pop-part-section-label">Skin Tone</div>' +
+            '<div class="pop-swatch-grid">' + POP_SKIN_SWATCHES.map(function (rgb) {
+              var active = ((look.skinColor >>> 0) === rgb) ? ' is-active' : '';
+              return '<button type="button" class="pop-swatch-btn' + active + '" style="background:' + hexColor(rgb) + '" data-skin-rgb="' + rgb + '" data-pop-clickable="1" aria-label="Skin tone ' + hexColor(rgb) + '"></button>';
+            }).join('') + '</div>';
+        }
+
+        if (costumeTabHair) {
+          costumeTabHair.innerHTML =
+            '<div class="pop-part-section-label">Hair Color</div>' +
+            '<div class="pop-swatch-grid">' + POP_HAIR_SWATCHES.map(function (rgb) {
+              var active = ((look.hairColor >>> 0) === rgb) ? ' is-active' : '';
+              return '<button type="button" class="pop-swatch-btn' + active + '" style="background:' + hexColor(rgb) + '" data-hair-rgb="' + rgb + '" data-pop-clickable="1" aria-label="Hair color ' + hexColor(rgb) + '"></button>';
+            }).join('') + '</div>' +
+            '<div class="pop-part-section-label">Hair Style</div>' +
+            '<div class="pop-part-pills">' + POP_HAIR_STYLES.map(function (id) {
+              var active = (String(look.hair) === id) ? ' is-active' : '';
+              return '<button type="button" class="pop-part-pill' + active + '" data-part-slot="hair" data-part-id="' + id + '" data-pop-clickable="1">#' + id + '</button>';
+            }).join('') + '</div>';
+        }
+
+        if (costumeTabStyle) {
+          function buildRow(label, slot, ids, curVal) {
+            return '<div class="pop-part-section-label">' + label + '</div>' +
+              '<div class="pop-part-pills">' + ids.map(function (id) {
+                var active = (String(curVal || '') === id) ? ' is-active' : '';
+                var text = id === 'empty' ? 'None' : ('#' + id);
+                return '<button type="button" class="pop-part-pill' + active + '" data-part-slot="' + slot + '" data-part-id="' + id + '" data-pop-clickable="1">' + text + '</button>';
+              }).join('') + '</div>';
+          }
+          costumeTabStyle.innerHTML =
+            buildRow('Shirt', 'shirt', POP_SHIRT_STYLES, look.shirt) +
+            buildRow('Pants', 'pants', POP_PANTS_STYLES, look.pants) +
+            buildRow('Expression', 'mouth', POP_MOUTH_STYLES, look.mouth) +
+            buildRow('Glasses / Mask', 'facial', POP_FACIAL_STYLES, look.facial);
+        }
+      }
+
+      if (costumizerTabsEl) {
+        costumizerTabsEl.addEventListener('click', function (e) {
+          var tab = e.target && e.target.closest ? e.target.closest('[data-costume-tab]') : null;
+          if (!tab) return;
+          activeCostumeTab = tab.getAttribute('data-costume-tab') || 'outfits';
+          var allTabs = costumizerTabsEl.querySelectorAll('[data-costume-tab]');
+          for (var i = 0; i < allTabs.length; i++) {
+            allTabs[i].classList.toggle('is-active', allTabs[i] === tab);
+          }
+          if (costumeTabOutfits) costumeTabOutfits.style.display = activeCostumeTab === 'outfits' ? 'block' : 'none';
+          if (costumeTabSkin) costumeTabSkin.style.display = activeCostumeTab === 'skin' ? 'block' : 'none';
+          if (costumeTabHair) costumeTabHair.style.display = activeCostumeTab === 'hair' ? 'block' : 'none';
+          if (costumeTabStyle) costumeTabStyle.style.display = activeCostumeTab === 'style' ? 'block' : 'none';
+          renderCostumizer();
+        });
+      }
+
+      if (costumizerModalEl) {
+        costumizerModalEl.addEventListener('click', function (e) {
+          var outfitBtn = e.target && e.target.closest ? e.target.closest('[data-outfit-idx]') : null;
+          if (outfitBtn && cSetLookPreset) {
+            cSetLookPreset(parseInt(outfitBtn.getAttribute('data-outfit-idx'), 10) || 0);
+            renderCostumizer();
+            return;
+          }
+          var skinBtn = e.target && e.target.closest ? e.target.closest('[data-skin-rgb]') : null;
+          if (skinBtn && cSetLookColor) {
+            cSetLookColor(0, parseInt(skinBtn.getAttribute('data-skin-rgb'), 10) >>> 0);
+            renderCostumizer();
+            return;
+          }
+          var hairBtn = e.target && e.target.closest ? e.target.closest('[data-hair-rgb]') : null;
+          if (hairBtn && cSetLookColor) {
+            cSetLookColor(1, parseInt(hairBtn.getAttribute('data-hair-rgb'), 10) >>> 0);
+            renderCostumizer();
+            return;
+          }
+          var partBtn = e.target && e.target.closest ? e.target.closest('[data-part-slot]') : null;
+          if (partBtn && cSetLookPart) {
+            cSetLookPart(partBtn.getAttribute('data-part-slot'), partBtn.getAttribute('data-part-id'));
+            renderCostumizer();
+          }
+        });
+      }
+
+      /* Friends Modal */
+      var friendsModalEl = document.getElementById('popFriendsModal');
+      var friendsNoticeEl = document.getElementById('popFriendsNotice');
+      var friendInputEl = document.getElementById('popFriendInput');
+      var friendAddBtn = document.getElementById('popFriendAddBtn');
+      var friendsListEl = document.getElementById('popFriendsList');
+      var friendsStatusEl = document.getElementById('popFriendsStatus');
+      var friendsList = [];
+
+      function renderFriendsList() {
+        if (!friendsListEl) return;
+        if (friendsStatusEl) {
+          friendsStatusEl.textContent = friendsList.length + (friendsList.length === 1 ? ' friend' : ' friends');
+        }
+        if (friendsList.length === 0) {
+          friendsListEl.innerHTML = '<div class="pop-empty-state">Your friends list is empty. Enter a Poptropica username above to add a friend.</div>';
+          return;
+        }
+        friendsListEl.innerHTML = friendsList.map(function (f) {
+          return '<div class="pop-friend-row">' +
+            '<span><strong>' + escapeHtml(f.login) + '</strong> <span class="pop-quest-badge is-done">' + escapeHtml(f.status || 'FRIEND') + '</span></span>' +
+            '<button type="button" class="pop-btn-sm is-red" data-friend-remove="' + escapeHtml(f.login) + '" data-pop-clickable="1">REMOVE</button>' +
+          '</div>';
+        }).join('');
+      }
+
+      function setFriendsNotice(msg, showLoginBtn) {
+        if (!friendsNoticeEl) return;
+        if (!msg) {
+          friendsNoticeEl.style.display = 'none';
+          friendsNoticeEl.innerHTML = '';
+          return;
+        }
+        friendsNoticeEl.style.display = 'flex';
+        friendsNoticeEl.innerHTML = '<span>' + escapeHtml(msg) + '</span>' +
+          (showLoginBtn ? '<button type="button" class="pop-btn-sm is-green" data-friends-login="1" data-pop-clickable="1">SAVE / LOG IN</button>' : '');
+      }
+
+      function refreshFriends() {
+        if (!authUser || !authPassHash) {
+          setFriendsNotice('Log in or create an account to sync your friends list.', true);
+          renderFriendsList();
+          return;
+        }
+        setFriendsNotice('', false);
+        postAuthForm('/friends/get_friends_list.php')
+          .then(function (r) { return r.ok ? r.text() : ''; })
+          .then(function (txt) {
+            var params = new URLSearchParams(txt);
+            var jStr = params.get('json');
+            if (jStr) {
+              var arr = JSON.parse(jStr);
+              if (Array.isArray(arr)) {
+                arr.forEach(function (entry) {
+                  var uname = (typeof entry === 'string') ? entry : (entry && (entry.login || entry.username));
+                  if (uname && !friendsList.some(function (x) { return x.login === uname; })) {
+                    friendsList.push({ login: String(uname), status: 'FRIEND' });
+                  }
+                });
+              }
+            }
+            renderFriendsList();
+          })
+          .catch(function () { renderFriendsList(); });
+      }
+
+      if (friendsNoticeEl) {
+        friendsNoticeEl.addEventListener('click', function (e) {
+          if (e.target && e.target.closest && e.target.closest('[data-friends-login]')) {
+            setLoginModalMode(true);
+            if (cUiEvent) cUiEvent(2);
+          }
+        });
+      }
+
+      if (friendAddBtn) {
+        friendAddBtn.addEventListener('click', function () {
+          var target = friendInputEl ? friendInputEl.value.trim() : '';
+          if (!target) return;
+          if (!authUser || !authPassHash) {
+            setFriendsNotice('Sign in first to add "' + target + '" as a friend.', true);
+            return;
+          }
+          postAuthForm('/friends/add_friend.php', { friend_login: target })
+            .then(function (r) { return r.text(); })
+            .then(function (txt) {
+              var params = new URLSearchParams(txt);
+              if (params.get('answer') === 'ok') {
+                if (!friendsList.some(function (x) { return x.login === target; })) {
+                  friendsList.push({ login: target, status: 'ADDED' });
+                }
+                if (friendInputEl) friendInputEl.value = '';
+                setFriendsNotice('Added ' + target + ' to your friends list.', false);
+                renderFriendsList();
+              } else {
+                setFriendsNotice(params.get('message') || 'Could not add friend.', false);
+              }
+            })
+            .catch(function () { setFriendsNotice('Friend request failed.', false); });
+        });
+      }
+
+      if (friendsListEl) {
+        friendsListEl.addEventListener('click', function (e) {
+          var btn = e.target && e.target.closest ? e.target.closest('[data-friend-remove]') : null;
+          if (!btn) return;
+          var target = btn.getAttribute('data-friend-remove');
+          friendsList = friendsList.filter(function (x) { return x.login !== target; });
+          renderFriendsList();
+          if (authUser && authPassHash) {
+            postAuthForm('/friends/remove_friend.php', { friend_login: target }).catch(function () {});
+          }
+        });
+      }
+
+      /* Settings Modal */
+      var settingsModalEl = document.getElementById('popSettingsModal');
+      var setMusicToggle = document.getElementById('popSetMusicToggle');
+      var setMusicVol = document.getElementById('popSetMusicVol');
+      var setSfxToggle = document.getElementById('popSetSfxToggle');
+      var setSfxVol = document.getElementById('popSetSfxVol');
+      var setFullscreenBtn = document.getElementById('popSetFullscreenBtn');
+      var setAccountLabel = document.getElementById('popSetAccountLabel');
+      var setAccountBtn = document.getElementById('popSetAccountBtn');
+      var setLogoutBtn = document.getElementById('popSetLogoutBtn');
+
+      function syncSettingsUi() {
+        if (setMusicToggle) {
+          var mOn = !(soundMuted || musicMuted);
+          setMusicToggle.textContent = mOn ? 'ON' : 'OFF';
+          setMusicToggle.classList.toggle('is-green', mOn);
+        }
+        if (setMusicVol) setMusicVol.value = String(Math.round(musicVolScale * 100));
+        if (setSfxToggle) {
+          var sOn = !(soundMuted || sfxMuted);
+          setSfxToggle.textContent = sOn ? 'ON' : 'OFF';
+          setSfxToggle.classList.toggle('is-green', sOn);
+        }
+        if (setSfxVol) setSfxVol.value = String(Math.round(sfxVolScale * 100));
+        if (setFullscreenBtn) {
+          setFullscreenBtn.textContent = document.fullscreenElement ? 'EXIT FULLSCREEN' : 'FULLSCREEN';
+        }
+        if (setAccountLabel) {
+          setAccountLabel.textContent = authUser ? authUser : 'Guest';
+        }
+        if (setAccountBtn) {
+          setAccountBtn.textContent = authUser ? 'SWITCH ACCOUNT' : 'SAVE / LOG IN';
+        }
+      }
+
+      if (setMusicToggle) {
+        setMusicToggle.addEventListener('click', function () {
+          if (soundMuted) { soundMuted = false; musicMuted = false; }
+          else { musicMuted = !musicMuted; }
+          applyAudioState();
+          syncSettingsUi();
+        });
+      }
+      if (setMusicVol) {
+        setMusicVol.addEventListener('input', function () {
+          musicVolScale = Math.max(0, Math.min(1, Number(setMusicVol.value) / 100));
+          if (musicVolScale > 0 && (soundMuted || musicMuted)) {
+            soundMuted = false;
+            musicMuted = false;
+          }
+          applyAudioState();
+          syncSettingsUi();
+        });
+      }
+      if (setSfxToggle) {
+        setSfxToggle.addEventListener('click', function () {
+          if (soundMuted) { soundMuted = false; sfxMuted = false; }
+          else { sfxMuted = !sfxMuted; }
+          applyAudioState();
+          syncSettingsUi();
+        });
+      }
+      if (setSfxVol) {
+        setSfxVol.addEventListener('input', function () {
+          sfxVolScale = Math.max(0, Math.min(1, Number(setSfxVol.value) / 100));
+          if (sfxVolScale > 0 && (soundMuted || sfxMuted)) {
+            soundMuted = false;
+            sfxMuted = false;
+          }
+          applyAudioState();
+          syncSettingsUi();
+        });
+      }
+      if (setFullscreenBtn) {
+        setFullscreenBtn.addEventListener('click', function () {
+          if (document.fullscreenElement) {
+            document.exitFullscreen().catch(function () {});
+          } else if (gameCard && gameCard.requestFullscreen) {
+            gameCard.requestFullscreen().catch(function () {});
+          }
+          setTimeout(syncSettingsUi, 120);
+        });
+      }
+      if (setAccountBtn) {
+        setAccountBtn.addEventListener('click', function () {
+          setLoginModalMode(!authUser);
+          if (cUiEvent) cUiEvent(2);
+        });
+      }
+      if (setLogoutBtn) {
+        setLogoutBtn.addEventListener('click', function () {
+          authUser = '';
+          authPassHash = '';
+          userCredits = 0;
+          ownedItemIds.clear();
+          friendsList = [];
+          syncSettingsUi();
+          if (cLogout) cLogout();
+          else if (cUiEvent) cUiEvent(30);
+        });
+      }
+
+      /* Observe modal visibility changes to refresh live data on open */
+      function observeModalOpen(el, onOpen) {
+        if (!el || typeof MutationObserver !== 'function') return;
+        new MutationObserver(function () {
+          if (el.style.display && el.style.display !== 'none') {
+            onOpen();
+          }
+          updateCursorVisual();
+        }).observe(el, { attributes: true, attributeFilter: ['style'] });
+      }
+
+      observeModalOpen(storeModalEl, openStoreModalRefresh);
+      observeModalOpen(questsModalEl, function () {
+        Promise.all([fetchStoreCatalog(), refreshOwnedItems()]).then(renderQuestsAndBackpack);
+      });
+      observeModalOpen(costumizerModalEl, renderCostumizer);
+      observeModalOpen(friendsModalEl, refreshFriends);
+      observeModalOpen(settingsModalEl, syncSettingsUi);
 
       var balloonEl = document.getElementById('popWordBalloon');
       var lastBalloonKey = '';
@@ -3050,6 +4827,7 @@
           if (!isNaN(evId)) {
             playClickSfxForEvent(evId);
             cUiEvent(evId);
+            if (evId === 17 || evId === 18) renderCostumizer();
           }
         } else {
           var clickable = e.target && e.target.closest ? e.target.closest('[data-pop-clickable="1"]') : null;
@@ -3116,7 +4894,7 @@
         window.requestAnimationFrame(rafLoop);
       }
 
-      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261209e'; } })]).then(function (results) {
+      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261209g'; } })]).then(function (results) {
         mod = results[1];
         cInit = mod.cwrap('popc_init', 'number', ['number', 'number']);
         cResize = mod.cwrap('popc_resize', null, ['number', 'number']);
@@ -3132,6 +4910,12 @@
         cSceneReady = mod.cwrap('popc_scene_ready', null, []);
         cUiEvent = mod.cwrap('popc_ui_event', null, ['number']);
         cLoginResult = mod.cwrap('popc_login_result', null, ['number', 'string', 'string', 'string', 'string']);
+        cTravelScene = mod.cwrap('popc_travel_scene', null, ['string', 'string']);
+        cGetLookJson = mod.cwrap('popc_get_look_json', 'string', []);
+        cSetLookPreset = mod.cwrap('popc_set_look_preset', null, ['number']);
+        cSetLookColor = mod.cwrap('popc_set_look_color', null, ['number', 'number']);
+        cSetLookPart = mod.cwrap('popc_set_look_part', null, ['string', 'string']);
+        cLogout = mod.cwrap('popc_logout', null, []);
         cFrame = mod.cwrap('popc_frame', null, ['number']);
         cKey = mod.cwrap('popc_key', null, ['number', 'number']);
         cPointer = mod.cwrap('popc_pointer', null, ['number', 'number', 'number']);
