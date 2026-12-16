@@ -3455,6 +3455,16 @@ void popc_frame(double raw_dt) {
     /* Real Poptropica foreground GAF layer(s) on top of characters. */
     draw_scene_layers_pass(true, cam_x, cam_y);
 
+    /* Render real animated player avatar on Costumizer dressing-room podium (slot 3). */
+    if (g.active_modal == 5) {
+        js_clear_carousel_slot(3);
+        draw_avatar_instance(
+            3, 130.0f, 280.0f, 0.78f,
+            false, POP_ANIM_STAND, g.sim_elapsed,
+            false, 0.0f, &g.player_look
+        );
+    }
+
     /* Contextual door sign only when hovering or standing at a door. */
     int active_door = g.hovered_door >= 0 ? g.hovered_door : g.nearest_door;
     if (!g.dialog.active && active_door >= 0 && (size_t)active_door < g.door_count) {

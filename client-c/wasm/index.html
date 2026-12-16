@@ -2241,55 +2241,76 @@
       text-shadow: none;
     }
 
-    /* Costumizer Modal Specifics */
+    /* Costumizer Modal Specifics (matching customization.zip dressing-room mirror & podium) */
     .pop-costume-layout {
       display: flex;
       gap: 14px;
-      align-items: flex-start;
+      align-items: stretch;
+      min-width: 0;
     }
 
     .pop-costume-preview {
-      flex: 0 0 212px;
-      border-radius: 16px;
-      border: 3px solid #163B6B;
-      background: linear-gradient(180deg, #3CAEFF 0%, #89D6FF 62%, #D7F2FF 100%);
-      box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.5), 0 6px 14px rgba(10, 42, 92, 0.2);
-      padding: 12px 10px 10px;
+      position: relative;
+      flex: 0 0 224px;
+      min-height: 292px;
+      border-radius: 14px;
+      border: 3px solid #0E3F7A;
+      background: #155799;
+      box-shadow: inset 0 0 24px rgba(7, 29, 64, 0.45);
+      padding: 8px 8px 10px;
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 8px;
-      text-align: center;
+      justify-content: flex-end;
+      overflow: hidden;
+    }
+
+    .pop-costume-mirror-bg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
     }
 
     .pop-costume-preview-stage {
       position: relative;
-      width: 152px;
-      height: 156px;
-      border-radius: 14px;
-      background: radial-gradient(circle at 50% 42%, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0.14) 72%);
+      z-index: 1;
+      width: 208px;
+      height: 256px;
       display: flex;
       align-items: center;
       justify-content: center;
       overflow: hidden;
     }
 
+    .pop-costume-canvas {
+      width: 208px;
+      height: 272px;
+      display: block;
+      pointer-events: none;
+      margin-top: -6px;
+    }
+
     @keyframes popPreviewBounce {
-      0%   { transform: scale(0.93); }
-      55%  { transform: scale(1.05); }
+      0%   { transform: scale(0.95); }
+      55%  { transform: scale(1.03); }
       100% { transform: scale(1); }
     }
 
-    .pop-costume-preview-stage.is-updated svg {
-      animation: popPreviewBounce 200ms ease-out;
+    .pop-costume-preview-stage.is-updated .pop-costume-canvas {
+      animation: popPreviewBounce 180ms ease-out;
     }
 
     .pop-costume-preview-name {
+      position: relative;
+      z-index: 2;
       font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
-      font-size: 17px;
-      color: #0E428A;
-      text-shadow: 0 1px 0 rgba(255, 255, 255, 0.85);
+      font-size: 16px;
+      color: #FFFFFF;
+      text-shadow: 0 2px 0 #0B356B;
       line-height: 1.15;
+      margin-top: 2px;
     }
 
     .pop-costume-preview-swatches {
@@ -3047,11 +3068,20 @@
           </div>
           <div class="pop-shell-body">
             <div class="pop-costume-layout">
-              <aside class="pop-costume-preview" aria-label="Character Preview">
-                <div id="popCostumePreviewStage" class="pop-costume-preview-stage"></div>
+              <aside class="pop-costume-preview" aria-label="Character Dressing Room">
+                <svg class="pop-costume-mirror-bg" viewBox="0 0 224 292" preserveAspectRatio="none" aria-hidden="true">
+                  <polygon points="56,0 168,0 198,256 26,256" fill="rgba(118, 212, 255, 0.22)" />
+                  <polygon points="22,42 54,58 54,234 22,248" fill="rgba(76, 174, 232, 0.28)" stroke="#0E4480" stroke-width="2.5" />
+                  <rect x="54" y="42" width="116" height="192" fill="rgba(128, 218, 255, 0.34)" stroke="#0E4480" stroke-width="2.5" />
+                  <polygon points="202,42 170,58 170,234 202,248" fill="rgba(76, 174, 232, 0.28)" stroke="#0E4480" stroke-width="2.5" />
+                  <ellipse cx="112" cy="242" rx="68" ry="15" fill="rgba(104, 206, 255, 0.35)" />
+                  <path d="M74 234 L74 246 C74 252 150 252 150 246 L150 234 Z" fill="#C9DCEF" stroke="#53799F" stroke-width="2" />
+                  <ellipse cx="112" cy="234" rx="38" ry="9" fill="#FFFFFF" stroke="#8EB3D6" stroke-width="2" />
+                </svg>
+                <div id="popCostumePreviewStage" class="pop-costume-preview-stage">
+                  <canvas id="popCharCanvas3" class="pop-costume-canvas" width="260" height="340"></canvas>
+                </div>
                 <div id="popCostumePreviewName" class="pop-costume-preview-name">Poptropican</div>
-                <div id="popCostumePreviewSwatches" class="pop-costume-preview-swatches"></div>
-                <div id="popCostumePreviewSummary" class="pop-costume-summary"></div>
               </aside>
               <div class="pop-costume-panels">
                 <div id="popCostumeTabOutfits"></div>
@@ -3197,7 +3227,7 @@
     </svg>
   </div>
 
-  <script src="popc.js?v=20261216a"></script>
+  <script src="popc.js?v=20261216b"></script>
   <script>
     (function () {
       'use strict';
@@ -5511,69 +5541,13 @@
 
       function renderCostumePreview(look, animate) {
         if (!look) return;
-        var skinHex = hexColor(look.skinColor);
-        var hairHex = hexColor(look.hairColor);
         var lookTitle = look.id || 'Poptropican';
         if (costumeHeaderName) costumeHeaderName.textContent = lookTitle;
         if (costumePreviewName) costumePreviewName.textContent = lookTitle;
-
-        if (costumePreviewStage) {
-          var hasFacial = look.facial && look.facial !== 'empty' && look.facial !== 'none';
-          var shirtPalette = ['#1C8CF8', '#40C057', '#FA5252', '#7950F2', '#FD7E14', '#15AABF', '#E64980', '#FAB005'];
-          var pantsPalette = ['#2B4C7E', '#343A40', '#495057', '#1E6091', '#5C3D2E', '#2F5233'];
-          var shirtIdx = Math.abs(parseInt(look.shirt || '1', 10) || 1) % shirtPalette.length;
-          var pantsIdx = Math.abs(parseInt(look.pants || '1', 10) || 1) % pantsPalette.length;
-          var shirtFill = shirtPalette[shirtIdx];
-          var pantsFill = pantsPalette[pantsIdx];
-          var facialSvg = hasFacial
-            ? '<rect x="52" y="49" width="16" height="10" rx="4" fill="rgba(255,255,255,0.65)" stroke="#13294B" stroke-width="2.2"/>' +
-              '<rect x="72" y="49" width="16" height="10" rx="4" fill="rgba(255,255,255,0.65)" stroke="#13294B" stroke-width="2.2"/>' +
-              '<line x1="68" y1="54" x2="72" y2="54" stroke="#13294B" stroke-width="2.2"/>'
-            : '';
-
-          costumePreviewStage.innerHTML =
-            '<svg viewBox="0 0 140 150" width="142" height="148" aria-hidden="true">' +
-              '<ellipse cx="70" cy="136" rx="34" ry="8" fill="rgba(14, 72, 138, 0.24)" />' +
-              '<rect x="56" y="106" width="11" height="24" rx="5" fill="' + pantsFill + '" stroke="#13294B" stroke-width="2.5" />' +
-              '<rect x="73" y="106" width="11" height="24" rx="5" fill="' + pantsFill + '" stroke="#13294B" stroke-width="2.5" />' +
-              '<path d="M51 77 Q70 71 89 77 L93 111 Q70 115 47 111 Z" fill="' + shirtFill + '" stroke="#13294B" stroke-width="2.8" stroke-linejoin="round" />' +
-              '<path d="M51 82 Q39 92 42 104" fill="none" stroke="' + skinHex + '" stroke-width="8" stroke-linecap="round" />' +
-              '<path d="M89 82 Q101 92 98 104" fill="none" stroke="' + skinHex + '" stroke-width="8" stroke-linecap="round" />' +
-              '<circle cx="70" cy="52" r="26" fill="' + skinHex + '" stroke="#13294B" stroke-width="3" />' +
-              '<path d="M44 48 C44 26 60 20 74 22 C88 24 96 34 96 49 C86 38 62 35 44 48 Z" fill="' + hairHex + '" stroke="#13294B" stroke-width="2.6" stroke-linejoin="round" />' +
-              '<circle cx="60" cy="54" r="3.2" fill="#13294B" />' +
-              '<circle cx="80" cy="54" r="3.2" fill="#13294B" />' +
-              '<circle cx="61" cy="53" r="1.1" fill="#FFFFFF" />' +
-              '<circle cx="81" cy="53" r="1.1" fill="#FFFFFF" />' +
-              facialSvg +
-              '<path d="M61 65 Q70 72 79 65" fill="none" stroke="#13294B" stroke-width="2.6" stroke-linecap="round" />' +
-            '</svg>';
-          if (animate) {
-            costumePreviewStage.classList.remove('is-updated');
-            void costumePreviewStage.offsetWidth;
-            costumePreviewStage.classList.add('is-updated');
-          }
-        }
-
-        if (costumePreviewSwatches) {
-          costumePreviewSwatches.innerHTML =
-            '<span class="pop-costume-swatch-chip"><span class="pop-outfit-dot" style="background:' + skinHex + '"></span>Skin</span>' +
-            '<span class="pop-costume-swatch-chip"><span class="pop-outfit-dot" style="background:' + hairHex + '"></span>Hair</span>';
-        }
-
-        if (costumePreviewSummary) {
-          var tags = [
-            'Hair: ' + (look.hair || '1'),
-            'Shirt: ' + (look.shirt || '1'),
-            'Pants: ' + (look.pants || '1'),
-            'Mouth: ' + (look.mouth || '1')
-          ];
-          if (look.facial && look.facial !== 'empty' && look.facial !== 'none') {
-            tags.push('Mask: ' + look.facial);
-          }
-          costumePreviewSummary.innerHTML = tags.map(function (t) {
-            return '<span class="pop-costume-summary-tag">' + escapeHtml(t) + '</span>';
-          }).join('');
+        if (costumePreviewStage && animate) {
+          costumePreviewStage.classList.remove('is-updated');
+          void costumePreviewStage.offsetWidth;
+          costumePreviewStage.classList.add('is-updated');
         }
       }
 
@@ -6105,7 +6079,7 @@
         window.requestAnimationFrame(rafLoop);
       }
 
-      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261216a'; } })]).then(function (results) {
+      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261216b'; } })]).then(function (results) {
         mod = results[1];
         cInit = mod.cwrap('popc_init', 'number', ['number', 'number']);
         cResize = mod.cwrap('popc_resize', null, ['number', 'number']);
