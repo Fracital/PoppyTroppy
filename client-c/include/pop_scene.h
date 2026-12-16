@@ -45,6 +45,7 @@ typedef struct pop_npc {
     pop_str_t event;
     pop_str_t variant;
     pop_str_t quest_marker;
+    pop_str_t movie_clip;
     float x;
     float y;
     float range_x;

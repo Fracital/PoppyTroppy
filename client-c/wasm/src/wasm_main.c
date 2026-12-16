@@ -71,7 +71,7 @@ enum {
     POPC_LAYER_FOREGROUND   = 6
 };
 
-/* Collision grid cell values (from bitmap_hits.gaf + hits.xml). */
+/* Collision grid cell values (low 4 bits = kind, high 4 bits = surface material). */
 enum {
     POPC_HIT_EMPTY    = 0,
     POPC_HIT_PLATFORM = 1,
@@ -82,8 +82,18 @@ enum {
     POPC_HIT_WATER    = 6
 };
 
+enum {
+    POPC_SURF_CONCRETE = 0,
+    POPC_SURF_GRASS    = 1,
+    POPC_SURF_WOOD     = 2,
+    POPC_SURF_METAL    = 3,
+    POPC_SURF_SNOW     = 4,
+    POPC_SURF_SAND     = 5,
+    POPC_SURF_DIRT     = 6
+};
+
 typedef struct {
-    char key[80];
+    char key[128];
     PopGafScene scene;
     bool loaded;
 } popc_part_gaf_t;
@@ -676,6 +686,51 @@ EM_JS(void, js_draw_item_pickup, (float sx, float sy, float bob_y, float phase, 
     ctx.restore();
 });
 
+EM_JS(void, js_draw_item_sparkle, (float sx, float sy, float bob_y, float phase, int hovered), {
+    if (typeof window === 'undefined') return;
+    var ctx = window.__popcCtx;
+    if (!ctx) return;
+
+    var cx = sx;
+    var cy = sy + bob_y;
+    var pulse = 0.5 + 0.5 * Math.sin(phase * 1.4);
+    var r = hovered ? 22.0 : 17.0;
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+    var glowR = r + 8.0 + pulse * 5.0;
+    var halo = ctx.createRadialGradient(cx, cy, r * 0.25, cx, cy, glowR);
+    halo.addColorStop(0, hovered ? 'rgba(255, 245, 160, 0.48)' : 'rgba(255, 242, 150, 0.28)');
+    halo.addColorStop(1, 'rgba(255, 242, 150, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, cy, glowR, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (var k = 0; k < 2; k++) {
+        var sp = phase * 1.8 + k * Math.PI;
+        var sa = 0.35 + 0.65 * Math.max(0, Math.sin(sp));
+        var ox = (k === 0 ? 1 : -1) * (r + 2.0);
+        var oy = (k === 0 ? -1 : 1) * (r * 0.55);
+        var sr = (3.0 + 2.2 * sa) * (hovered ? 1.15 : 1.0);
+        ctx.fillStyle = 'rgba(255, 255, 255, ' + sa.toFixed(2) + ')';
+        ctx.beginPath();
+        ctx.moveTo(cx + ox, cy + oy - sr);
+        ctx.lineTo(cx + ox + sr * 0.32, cy + oy - sr * 0.32);
+        ctx.lineTo(cx + ox + sr, cy + oy);
+        ctx.lineTo(cx + ox + sr * 0.32, cy + oy + sr * 0.32);
+        ctx.lineTo(cx + ox, cy + oy + sr);
+        ctx.lineTo(cx + ox - sr * 0.32, cy + oy + sr * 0.32);
+        ctx.lineTo(cx + ox - sr, cy + oy);
+        ctx.lineTo(cx + ox - sr * 0.32, cy + oy - sr * 0.32);
+        ctx.closePath();
+        ctx.fill();
+    }
+
+    ctx.restore();
+});
+
 /* =========================================================================
  * Helpers
  * ========================================================================= */
@@ -757,6 +812,20 @@ static bool ascii_starts_with_ci_cstr(const char *s, const char *prefix) {
         prefix++;
     }
     return true;
+}
+
+static bool ascii_contains_ci_n(const char *hay, size_t hay_len, const char *needle) {
+    if (!hay || !needle || !needle[0]) return false;
+    size_t nlen = strlen(needle);
+    if (nlen > hay_len) return false;
+    for (size_t i = 0; i + nlen <= hay_len; i++) {
+        size_t j = 0;
+        while (j < nlen && ascii_tolower(hay[i + j]) == ascii_tolower(needle[j])) {
+            j++;
+        }
+        if (j == nlen) return true;
+    }
+    return false;
 }
 
 static bool ascii_ieq_no_underscore(const char *a, const char *b) {
@@ -1022,11 +1091,85 @@ static void draw_avatar_instance(int target_slot, float sx, float sy, float scal
     }
 }
 
+static void draw_movieclip_npc(const char *part_key, const popc_part_gaf_t *part,
+                               float sx, float sy, bool facing_left,
+                               float anim_time, bool is_speaking) {
+    if (!part || !part->loaded) return;
+    const PopGafScene *S = &part->scene;
+    if (S->placement_count == 0) return;
+
+    js_draw_avatar_shadow(-1, sx, sy, g.rig.scale);
+
+    /* Align MovieClip bottom edge to ground point sy, matching Poptropica setSpatialFromEdge(). */
+    float bottom = (S->root_rect_h > 0.0f) ? (S->root_rect_y + S->root_rect_h) : 0.0f;
+    if (bottom < 0.0f) bottom = 0.0f;
+    float bob_y = sinf(anim_time * 2.6f) * 1.6f;
+    if (is_speaking) {
+        bob_y += sinf(anim_time * 12.0f) * 1.4f;
+    }
+
+    float ox = sx;
+    float oy = sy - bottom + bob_y;
+    /* Poptropica movieClip NPCs face left by default (scaleX > 0 for left, < 0 for right). */
+    float flip_x = facing_left ? 1.0f : -1.0f;
+
+    for (size_t p_i = 0; p_i < S->placement_count; p_i++) {
+        const PopGafPlacement *p = &S->placements[p_i];
+        if (p->element_index < 0 || (size_t)p->element_index >= S->element_count) {
+            continue;
+        }
+        const PopGafAtlasElement *el = &S->elements[p->element_index];
+        js_draw_avatar_part_gaf(
+            -1, part_key,
+            ox, oy, 1.0f, flip_x,
+            0.0f, 0.0f, 0.0f,
+            p->a, p->b, p->c, p->d, p->tx, p->ty,
+            p->alpha, el->x, el->y, el->w, el->h,
+            el->pivot_x, el->pivot_y, el->scale,
+            el->is_rotated ? 1 : 0,
+            0, 0
+        );
+    }
+}
+
+static void draw_scene_item_gaf(const char *part_key, const popc_part_gaf_t *part,
+                                float sx, float sy, float bob_y, float phase, bool hovered) {
+    if (!part || !part->loaded) return;
+    const PopGafScene *S = &part->scene;
+    if (S->placement_count == 0) return;
+
+    float scale = hovered ? 1.08f : 1.0f;
+    float cx_off = (S->root_rect_w > 0.0f) ? (S->root_rect_x + S->root_rect_w * 0.5f) : 0.0f;
+    float cy_off = (S->root_rect_h > 0.0f) ? (S->root_rect_y + S->root_rect_h * 0.5f) : 0.0f;
+    float ox = sx - cx_off * scale;
+    float oy = (sy + bob_y) - cy_off * scale;
+
+    js_draw_item_sparkle(sx, sy, bob_y, phase, hovered ? 1 : 0);
+
+    for (size_t p_i = 0; p_i < S->placement_count; p_i++) {
+        const PopGafPlacement *p = &S->placements[p_i];
+        if (p->element_index < 0 || (size_t)p->element_index >= S->element_count) {
+            continue;
+        }
+        const PopGafAtlasElement *el = &S->elements[p->element_index];
+        js_draw_avatar_part_gaf(
+            -1, part_key,
+            ox, oy, scale, 1.0f,
+            0.0f, 0.0f, 0.0f,
+            p->a, p->b, p->c, p->d, p->tx, p->ty,
+            p->alpha, el->x, el->y, el->w, el->h,
+            el->pivot_x, el->pivot_y, el->scale,
+            el->is_rotated ? 1 : 0,
+            0, 0
+        );
+    }
+}
+
 /* =========================================================================
  * Collision Grid (bitmap_hits.gaf) and Camera Helpers
  * ========================================================================= */
 
-static uint8_t hit_mask_sample(float wx, float wy) {
+static uint8_t hit_mask_sample_raw(float wx, float wy) {
     if (!g.hit_mask || g.hit_w <= 0 || g.hit_h <= 0 || g.hit_scale <= 0.0f) {
         return POPC_HIT_EMPTY;
     }
@@ -1036,6 +1179,190 @@ static uint8_t hit_mask_sample(float wx, float wy) {
         return POPC_HIT_EMPTY;
     }
     return g.hit_mask[(size_t)gy * (size_t)g.hit_w + (size_t)gx];
+}
+
+static uint8_t hit_mask_sample(float wx, float wy) {
+    return (uint8_t)(hit_mask_sample_raw(wx, wy) & 0x0Fu);
+}
+
+static int hit_mask_surface_sample(float wx, float wy) {
+    return (int)((hit_mask_sample_raw(wx, wy) >> 4) & 0x0Fu);
+}
+
+static int classify_hit_surface(const char *name, size_t len) {
+    if (!name || len == 0) return POPC_SURF_CONCRETE;
+    if (ascii_contains_ci_n(name, len, "grass") ||
+        ascii_contains_ci_n(name, len, "lawn") ||
+        ascii_contains_ci_n(name, len, "leaf") ||
+        ascii_contains_ci_n(name, len, "leaves") ||
+        ascii_contains_ci_n(name, len, "bush") ||
+        ascii_contains_ci_n(name, len, "moss") ||
+        ascii_contains_ci_n(name, len, "hedge") ||
+        ascii_contains_ci_n(name, len, "meadow")) {
+        return POPC_SURF_GRASS;
+    }
+    if (ascii_contains_ci_n(name, len, "snow") ||
+        ascii_contains_ci_n(name, len, "ice") ||
+        ascii_contains_ci_n(name, len, "frost") ||
+        ascii_contains_ci_n(name, len, "winter")) {
+        return POPC_SURF_SNOW;
+    }
+    if (ascii_contains_ci_n(name, len, "sand") ||
+        ascii_contains_ci_n(name, len, "beach") ||
+        ascii_contains_ci_n(name, len, "dune")) {
+        return POPC_SURF_SAND;
+    }
+    if (ascii_contains_ci_n(name, len, "wood") ||
+        ascii_contains_ci_n(name, len, "plank") ||
+        ascii_contains_ci_n(name, len, "deck") ||
+        ascii_contains_ci_n(name, len, "dock") ||
+        ascii_contains_ci_n(name, len, "bridge") ||
+        ascii_contains_ci_n(name, len, "tree") ||
+        ascii_contains_ci_n(name, len, "branch") ||
+        ascii_contains_ci_n(name, len, "crate") ||
+        ascii_contains_ci_n(name, len, "barrel") ||
+        ascii_contains_ci_n(name, len, "table") ||
+        ascii_contains_ci_n(name, len, "porch") ||
+        ascii_contains_ci_n(name, len, "ship") ||
+        ascii_contains_ci_n(name, len, "boat") ||
+        ascii_contains_ci_n(name, len, "fence")) {
+        return POPC_SURF_WOOD;
+    }
+    if (ascii_contains_ci_n(name, len, "metal") ||
+        ascii_contains_ci_n(name, len, "steel") ||
+        ascii_contains_ci_n(name, len, "iron") ||
+        ascii_contains_ci_n(name, len, "pipe") ||
+        ascii_contains_ci_n(name, len, "grate") ||
+        ascii_contains_ci_n(name, len, "girder") ||
+        ascii_contains_ci_n(name, len, "vent") ||
+        ascii_contains_ci_n(name, len, "rail") ||
+        ascii_contains_ci_n(name, len, "car") ||
+        ascii_contains_ci_n(name, len, "truck")) {
+        return POPC_SURF_METAL;
+    }
+    if (ascii_contains_ci_n(name, len, "dirt") ||
+        ascii_contains_ci_n(name, len, "mud") ||
+        ascii_contains_ci_n(name, len, "soil") ||
+        ascii_contains_ci_n(name, len, "earth")) {
+        return POPC_SURF_DIRT;
+    }
+    return POPC_SURF_CONCRETE;
+}
+
+static int infer_scene_default_surface(void) {
+    char combined[136];
+    snprintf(combined, sizeof(combined), "%s/%s", g.island, g.scene_name);
+    size_t len = strlen(combined);
+    if (ascii_contains_ci_n(combined, len, "winter") ||
+        ascii_contains_ci_n(combined, len, "snow") ||
+        ascii_contains_ci_n(combined, len, "survival1") ||
+        ascii_contains_ci_n(combined, len, "survival2")) {
+        return POPC_SURF_SNOW;
+    }
+    if (ascii_contains_ci_n(combined, len, "arab") ||
+        ascii_contains_ci_n(combined, len, "sand") ||
+        ascii_contains_ci_n(combined, len, "beach") ||
+        ascii_contains_ci_n(combined, len, "desert") ||
+        ascii_contains_ci_n(combined, len, "scarab") ||
+        ascii_contains_ci_n(combined, len, "tomb")) {
+        return POPC_SURF_SAND;
+    }
+    if (ascii_contains_ci_n(combined, len, "baronDeck") ||
+        ascii_contains_ci_n(combined, len, "baronHouse") ||
+        ascii_contains_ci_n(combined, len, "baronStore") ||
+        ascii_contains_ci_n(combined, len, "clubhouse") ||
+        ascii_contains_ci_n(combined, len, "cabin") ||
+        ascii_contains_ci_n(combined, len, "shack") ||
+        ascii_contains_ci_n(combined, len, "ship") ||
+        ascii_contains_ci_n(combined, len, "saloon") ||
+        ascii_contains_ci_n(combined, len, "house")) {
+        return POPC_SURF_WOOD;
+    }
+    if (ascii_contains_ci_n(combined, len, "homeHub") ||
+        ascii_contains_ci_n(combined, len, "forest") ||
+        ascii_contains_ci_n(combined, len, "park") ||
+        ascii_contains_ci_n(combined, len, "garden") ||
+        ascii_contains_ci_n(combined, len, "farm") ||
+        ascii_contains_ci_n(combined, len, "viking") ||
+        ascii_contains_ci_n(combined, len, "survival") ||
+        ascii_contains_ci_n(combined, len, "fairytale")) {
+        return POPC_SURF_GRASS;
+    }
+    if (ascii_contains_ci_n(combined, len, "space") ||
+        ascii_contains_ci_n(combined, len, "moon") ||
+        ascii_contains_ci_n(combined, len, "factory") ||
+        ascii_contains_ci_n(combined, len, "lab") ||
+        ascii_contains_ci_n(combined, len, "tower") ||
+        ascii_contains_ci_n(combined, len, "arcade")) {
+        return POPC_SURF_METAL;
+    }
+    return POPC_SURF_CONCRETE;
+}
+
+static int sample_player_surface(float wx, float wy) {
+    static const float kOffsets[] = { 2.0f, 6.0f, 0.0f, 10.0f };
+    for (size_t i = 0; i < sizeof(kOffsets) / sizeof(kOffsets[0]); i++) {
+        int s = hit_mask_surface_sample(wx, wy + kOffsets[i]);
+        if (s != POPC_SURF_CONCRETE) {
+            return s;
+        }
+    }
+    return infer_scene_default_surface();
+}
+
+static void play_surface_footstep(int surf, int step_idx) {
+    bool odd = (step_idx & 1) != 0;
+    const char *sfx = odd ? "effects/fs_concrete_02.mp3" : "effects/fs_concrete_04.mp3";
+    switch (surf) {
+        case POPC_SURF_GRASS:
+            sfx = odd ? "effects/fs_grass_01.mp3" : "effects/fs_grass_02.mp3";
+            break;
+        case POPC_SURF_WOOD:
+            sfx = odd ? "effects/fs_wood_02.mp3" : "effects/fs_wood_04.mp3";
+            break;
+        case POPC_SURF_METAL:
+            sfx = odd ? "effects/fs_general_metal_03.mp3" : "effects/fs_general_metal_04.mp3";
+            break;
+        case POPC_SURF_SNOW:
+            sfx = odd ? "effects/fs_snow_04.mp3" : "effects/fs_crisp_snow_04.mp3";
+            break;
+        case POPC_SURF_SAND:
+            sfx = odd ? "effects/fs_fine_sand_01.mp3" : "effects/fs_fine_sand_02.mp3";
+            break;
+        case POPC_SURF_DIRT:
+            sfx = "effects/fs_dirt_04.mp3";
+            break;
+        default:
+            break;
+    }
+    js_play_sfx_vol(sfx, 0.34f);
+}
+
+static void play_surface_landing(int surf) {
+    const char *sfx = "effects/ls_concrete_01.mp3";
+    switch (surf) {
+        case POPC_SURF_GRASS:
+            sfx = "effects/ls_grass_01.mp3";
+            break;
+        case POPC_SURF_WOOD:
+            sfx = "effects/ls_wood_02.mp3";
+            break;
+        case POPC_SURF_METAL:
+            sfx = "effects/ls_metal_02.mp3";
+            break;
+        case POPC_SURF_SNOW:
+            sfx = "effects/ls_snow_02.mp3";
+            break;
+        case POPC_SURF_SAND:
+            sfx = "effects/ls_sand_01.mp3";
+            break;
+        case POPC_SURF_DIRT:
+            sfx = "effects/ls_dirt_02.mp3";
+            break;
+        default:
+            break;
+    }
+    js_play_sfx(sfx);
 }
 
 static bool is_standable_kind(uint8_t k) {
@@ -2182,8 +2509,16 @@ static void draw_gaf_layer(int slot, float cam_x, float cam_y, float rate) {
     if (scene_w < 1600.0f) scene_w = 1600.0f;
     float cloud_span = scene_w + 500.0f;
 
-    for (size_t i = 0; i < L->placement_count; i++) {
-        const PopGafPlacement *p = &L->placements[i];
+    static PopGafPlacement anim_buf[1024];
+    const PopGafPlacement *plist = L->placements;
+    size_t pcount = L->placement_count;
+    if (L->frame_count > 1) {
+        pcount = pop_gaf_sample_frame(L, g.sim_elapsed, anim_buf, 1024);
+        plist = anim_buf;
+    }
+
+    for (size_t i = 0; i < pcount; i++) {
+        const PopGafPlacement *p = &plist[i];
         if (p->element_index < 0 || (size_t)p->element_index >= L->element_count) {
             continue;
         }
@@ -2435,7 +2770,7 @@ int popc_load_part_gaf(const char *slot, const char *part_name,
     if (!g.arenas_ready || !slot || !part_name || !payload || payload_len <= 0) {
         return -1;
     }
-    char key[80];
+    char key[128];
     snprintf(key, sizeof(key), "%s/%s", slot, part_name);
     for (size_t i = 0; i < g.part_gaf_count; i++) {
         if (strcmp(g.part_gafs[i].key, key) == 0) {
@@ -2585,10 +2920,15 @@ const char *popc_get_hit_table_json(void) {
             kind = POPC_HIT_PLATFORM;
         }
         if (kind == POPC_HIT_EMPTY) continue;
+        int cell_val = kind;
+        if (kind == POPC_HIT_PLATFORM) {
+            int surf = classify_hit_surface(H->id.data, H->id.len);
+            cell_val = kind | (surf << 4);
+        }
         pos += snprintf(
             g_hit_table_json + pos, sizeof(g_hit_table_json) - (size_t)pos,
             "%s{\"color\":%u,\"kind\":%d}",
-            first ? "" : ",", (unsigned)(H->color & 0xFFFFFFu), kind
+            first ? "" : ",", (unsigned)(H->color & 0xFFFFFFu), cell_val
         );
         first = false;
     }
@@ -3002,6 +3342,14 @@ const char *popc_get_look_json(void) {
     pos = append_json_escaped(buf, sizeof(buf), pos, g.player_look.parts[POP_SLOT_OVERSHIRT]);
     pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",\"overpants\":");
     pos = append_json_escaped(buf, sizeof(buf), pos, g.player_look.parts[POP_SLOT_OVERPANTS]);
+    pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",\"pack\":");
+    pos = append_json_escaped(buf, sizeof(buf), pos, g.player_look.parts[POP_SLOT_PACK]);
+    pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",\"item\":");
+    pos = append_json_escaped(buf, sizeof(buf), pos, g.player_look.parts[POP_SLOT_ITEM]);
+    pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",\"item2\":");
+    pos = append_json_escaped(buf, sizeof(buf), pos, g.player_look.parts[POP_SLOT_ITEM2]);
+    pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",\"gender\":");
+    pos = append_json_escaped(buf, sizeof(buf), pos, g.player_look.gender);
     pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",\"eyeState\":");
     pos = append_json_escaped(buf, sizeof(buf), pos, g.player_look.eye_state);
     pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",\"quickpicks\":[");
@@ -3579,7 +3927,7 @@ static void step_player_physics_tick(float dt, bool want_kb_jump) {
         g.spin_active = false;
         g.spin_angle = 0.0f;
         if (was_airborne && pre_land_vy > 180.0f) {
-            js_play_sfx("effects/ls_concrete_01.mp3");
+            play_surface_landing(sample_player_surface(pl->x, pl->y));
         }
     } else if (g.spin_active) {
         g.spin_angle += POPC_SPIN_DEG_PER_SEC * dt;
@@ -3702,9 +4050,9 @@ void popc_frame(double raw_dt) {
                     if (step_idx > g.footstep_phase) {
                         g.footstep_phase = step_idx;
                         if (!g.in_water) {
-                            js_play_sfx_vol(
-                                (step_idx & 1) ? "effects/fs_concrete_02.mp3" : "effects/fs_concrete_04.mp3",
-                                0.34f
+                            play_surface_footstep(
+                                sample_player_surface(g.eng.player.x, g.eng.player.y),
+                                step_idx
                             );
                         }
                     }
@@ -3800,7 +4148,7 @@ void popc_frame(double raw_dt) {
     /* Real Poptropica GAF scene layers behind characters (in scene.xml layer order). */
     draw_scene_layers_pass(false, cam_x, cam_y);
 
-    /* Uncollected scene <items> collectibles rendered with bobbing gem marker + sparkle. */
+    /* Uncollected scene <items> rendered with real GAF artwork (fallback: bobbing gem). */
     for (size_t i = 0; i < g.scene.item_count; i++) {
         const pop_item_t *I = &g.scene.items[i];
         if (is_item_collected(I)) continue;
@@ -3812,7 +4160,22 @@ void popc_frame(double raw_dt) {
         }
         float phase = g.sim_elapsed * 3.4f + (float)i * 1.15f;
         float bob = sinf(phase) * 5.0f;
-        js_draw_item_pickup(sx, sy, bob, phase, ((int)i == g.hovered_item) ? 1 : 0);
+        bool hovered = ((int)i == g.hovered_item);
+        bool drew_gaf = false;
+        if (I->asset.len > 0) {
+            char asset_name[96];
+            char item_key[128];
+            copy_pop_str(I->asset, asset_name, sizeof(asset_name));
+            snprintf(item_key, sizeof(item_key), "scene_item/%s", asset_name);
+            const popc_part_gaf_t *item_part = find_part_gaf(item_key);
+            if (item_part && item_part->scene.placement_count > 0) {
+                draw_scene_item_gaf(item_key, item_part, sx, sy, bob, phase, hovered);
+                drew_gaf = true;
+            }
+        }
+        if (!drew_gaf) {
+            js_draw_item_pickup(sx, sy, bob, phase, hovered ? 1 : 0);
+        }
     }
 
     /* Scene NPCs rendered with real Poptropica rig + GAF parts. */
@@ -3842,13 +4205,30 @@ void popc_frame(double raw_dt) {
         bool npc_facing_left = speaking
             ? (g.render.player_x < g.render.npc_x[i])
             : g.eng.npcs[i].body.facing_left;
-        draw_avatar_instance(
-            -1, sx, sy, g.rig.scale,
-            npc_facing_left,
-            patrolling ? POP_ANIM_WALK : POP_ANIM_STAND,
-            g.npc_anim_time[i],
-            speaking, 0.0f, nlook
-        );
+        bool drew_movieclip = false;
+        if (N->movie_clip.len > 0) {
+            char mc_path[112];
+            char mc_key[128];
+            copy_pop_str(N->movie_clip, mc_path, sizeof(mc_path));
+            snprintf(mc_key, sizeof(mc_key), "movieclip/%s", mc_path);
+            const popc_part_gaf_t *mc_part = find_part_gaf(mc_key);
+            if (mc_part) {
+                draw_movieclip_npc(mc_key, mc_part, sx, sy, npc_facing_left,
+                                   g.npc_anim_time[i], speaking);
+                drew_movieclip = true;
+            } else {
+                js_request_avatar_part("movieclip", mc_path);
+            }
+        }
+        if (!drew_movieclip) {
+            draw_avatar_instance(
+                -1, sx, sy, g.rig.scale,
+                npc_facing_left,
+                patrolling ? POP_ANIM_WALK : POP_ANIM_STAND,
+                g.npc_anim_time[i],
+                speaking, 0.0f, nlook
+            );
+        }
         if (!speaking && is_npc_quest_marker_active(N)) {
             float bob = sinf(g.sim_elapsed * 4.2f + (float)i * 0.9f) * 4.5f;
             js_draw_quest_marker(sx, sy - 118.0f, bob);

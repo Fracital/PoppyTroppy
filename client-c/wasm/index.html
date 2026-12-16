@@ -1093,35 +1093,6 @@
       filter: brightness(1.07);
     }
 
-    .pop-hud-daily-btn {
-      pointer-events: auto;
-      appearance: none;
-      display: none;
-      align-items: center;
-      gap: 5px;
-      height: 36px;
-      padding: 0 12px 0 8px;
-      border-radius: 999px;
-      border: 2.5px solid #FFFFFF;
-      background: linear-gradient(180deg, #FFD43B 0%, #F59F00 56%, #E67700 100%);
-      box-shadow: 0 4px 12px rgba(8, 36, 82, 0.36), inset 0 2px 0 rgba(255, 255, 255, 0.5);
-      color: #FFFFFF;
-      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
-      font-size: 14px;
-      letter-spacing: 0.03em;
-      text-shadow: 0 1px 0 rgba(110, 44, 0, 0.75);
-      transition: transform 100ms ease, filter 100ms ease;
-    }
-
-    .pop-hud-daily-btn.is-visible {
-      display: inline-flex;
-    }
-
-    .pop-hud-daily-btn:hover {
-      transform: scale(1.05);
-      filter: brightness(1.06);
-    }
-
     .pop-hud-bottom-right {
       position: absolute;
       right: 16px;
@@ -2081,6 +2052,33 @@
       cursor: default;
     }
 
+    .pop-store-equip-btn {
+      appearance: none;
+      padding: 5px 14px;
+      border-radius: 999px;
+      border: 2px solid #FFFFFF;
+      background: linear-gradient(180deg, #8CE99A 0%, #40C057 48%, #2B8A3E 100%);
+      box-shadow: 0 2px 6px rgba(20, 83, 45, 0.32);
+      color: #FFFFFF;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 13px;
+      letter-spacing: 0.04em;
+      text-shadow: 0 1px 0 rgba(12, 64, 28, 0.75);
+    }
+
+    .pop-store-equip-btn:hover {
+      filter: brightness(1.07);
+    }
+
+    .pop-store-equip-btn.is-equipped {
+      background: linear-gradient(180deg, #38D9A9 0%, #12B886 55%, #099268 100%);
+    }
+
+    .pop-store-card .pop-store-equip-btn {
+      width: 100%;
+      font-size: 14px;
+    }
+
     .pop-store-pager {
       display: inline-flex;
       align-items: center;
@@ -2853,14 +2851,6 @@
               <span id="popHudCredits">0</span>
             </button>
           </div>
-          <button id="popHudDailyBtn" class="pop-hud-daily-btn" type="button" data-pop-clickable="1" title="Claim Daily Bonus Credits">
-            <svg viewBox="0 0 22 22" width="17" height="17" aria-hidden="true">
-              <rect x="3" y="8" width="16" height="11" rx="2" fill="#FFF3BF" stroke="#8F5500" stroke-width="1.8" />
-              <rect x="2" y="5" width="18" height="4" rx="1.2" fill="#FFE066" stroke="#8F5500" stroke-width="1.6" />
-              <line x1="11" y1="5" x2="11" y2="19" stroke="#E03131" stroke-width="2.4" />
-            </svg>
-            <span>DAILY +500</span>
-          </button>
         </div>
 
         <div id="popHudMenuTray" class="pop-hud-tray" role="toolbar" aria-label="Game Menu">
@@ -3339,7 +3329,7 @@
     </svg>
   </div>
 
-  <script src="popc.js?v=20261216d"></script>
+  <script src="popc.js?v=20261216g"></script>
   <script>
     (function () {
       'use strict';
@@ -3830,6 +3820,7 @@
        * ===================================================================== */
       var partCache = new Map();
       var tintedCache = new Map();
+      window.__popcPartAtlases = window.__popcPartAtlases || {};
 
       function classifyHairTintStyle(img) {
         try {
@@ -3900,8 +3891,10 @@
           return existing.promise || Promise.resolve();
         }
 
-        var url = cfg.assetBase + 'resources/assets/entity/character/' +
-          encodeURIComponent(slot) + '/' + encodeURIComponent(partName) + '.zip';
+        var url = (slot === 'movieclip')
+          ? (cfg.assetBase + 'resources/assets/' + partName.replace(/^\/+/, ''))
+          : (cfg.assetBase + 'resources/assets/entity/character/' +
+              encodeURIComponent(slot) + '/' + encodeURIComponent(partName) + '.zip');
 
         var reqPromise = fetch(url).then(function (res) {
           if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -3914,8 +3907,9 @@
           var gafBytes = null;
           for (var i = 0; i < keys.length; i++) {
             var k = keys[i];
-            if (k.endsWith('.png')) pngBytes = entries[k];
-            else if (k.endsWith('.gaf')) gafBytes = entries[k];
+            var kl = k.toLowerCase();
+            if (!pngBytes && kl.endsWith('.png')) pngBytes = entries[k];
+            else if (!gafBytes && kl.endsWith('.gaf')) gafBytes = entries[k];
           }
           if (!pngBytes || !gafBytes || gafBytes.length <= 10) {
             throw new Error('Incomplete part zip');
@@ -3929,6 +3923,7 @@
           mod._free(ptr);
 
           var hairStyle = (slot === 'hair') ? classifyHairTintStyle(img) : 'none';
+          window.__popcPartAtlases[key] = img;
           partCache.set(key, { status: 'ready', img: img, hairTintStyle: hairStyle });
         }).catch(function () {
           partCache.set(key, { status: 'missing' });
@@ -4738,11 +4733,107 @@
             pending.push(window.popcRequestAvatarPart(entry.slot, val));
           }
         }
+        var npcRe = /<npc\b[^>]*>([\s\S]*?)<\/npc>/gi;
+        var npcMatch;
+        while ((npcMatch = npcRe.exec(stripped)) !== null) {
+          var mcMatch = /<movieClip\b[^>]*>([^<]+)<\/movieClip>/i.exec(npcMatch[1]);
+          if (!mcMatch) continue;
+          var mcPath = mcMatch[1].trim();
+          if (!mcPath) continue;
+          var mcKey = 'movieclip/' + mcPath;
+          if (seen.has(mcKey)) continue;
+          seen.add(mcKey);
+          pending.push(window.popcRequestAvatarPart('movieclip', mcPath));
+        }
         if (pending.length === 0) return Promise.resolve();
         return Promise.allSettled(pending);
       }
 
       window.popcPreloadSceneNpcParts = preloadSceneNpcParts;
+
+      function encodeRelPath(rel) {
+        return String(rel || '').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
+      }
+
+      function preloadSceneItemAssets(island, sceneName, xmlText) {
+        if (!xmlText || !mod || !cLoadPartGaf) return Promise.resolve();
+        var stripped = xmlText.replace(/<!--[\s\S]*?-->/g, '');
+        var seen = new Set();
+        var pending = [];
+        var scenePath = resolveScenePath(island, sceneName);
+        var itemsBlockRe = /<items\b[^>]*>([\s\S]*?)<\/items>/gi;
+        var itemsBlockMatch;
+        while ((itemsBlockMatch = itemsBlockRe.exec(stripped)) !== null) {
+          var itemRe = /<item\b[^>]*>([\s\S]*?)<\/item>/gi;
+          var itemMatch;
+          while ((itemMatch = itemRe.exec(itemsBlockMatch[1])) !== null) {
+            var assetMatch = /<asset\b[^>]*>([^<]+)<\/asset>/i.exec(itemMatch[1]);
+            if (!assetMatch) continue;
+            var asset = assetMatch[1].trim();
+            if (!asset) continue;
+            var key = 'scene_item/' + asset;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            var cached = partCache.get(key);
+            if (cached) {
+              if (cached.promise) pending.push(cached.promise);
+              continue;
+            }
+            (function (assetRaw, cacheKey) {
+              var assetZip = assetRaw.replace(/\.swf$/i, '.zip');
+              var encZip = encodeRelPath(assetZip);
+              var urls = [
+                cfg.assetBase + 'resources/assets/scenes/' + scenePath + '/' + encZip,
+                cfg.assetBase + 'resources/assets/scenes/' + encodeURIComponent(island) + '/items/' + encZip,
+                cfg.assetBase + 'resources/assets/items/' + encodeURIComponent(island) + '/' + encZip
+              ];
+              var req = (async function () {
+                var ab = null;
+                for (var u = 0; u < urls.length; u++) {
+                  try {
+                    var res = await fetch(urls[u]);
+                    if (res.ok) {
+                      ab = await res.arrayBuffer();
+                      break;
+                    }
+                  } catch (_) {}
+                }
+                if (!ab) throw new Error('Scene item asset not found');
+                var entries = await unzipBundle(ab);
+                var eKeys = Object.keys(entries);
+                var pngBytes = null;
+                var gafBytes = null;
+                for (var ei = 0; ei < eKeys.length; ei++) {
+                  var ek = eKeys[ei];
+                  var ekl = ek.toLowerCase();
+                  if (!pngBytes && ekl.endsWith('.png')) pngBytes = entries[ek];
+                  else if (!gafBytes && ekl.endsWith('.gaf')) gafBytes = entries[ek];
+                }
+                if (!pngBytes || !gafBytes || gafBytes.length <= 10) {
+                  throw new Error('Incomplete scene item zip');
+                }
+                var img = await decodePng(pngBytes);
+                var payload = await decodeGafBytes(gafBytes);
+                if (!payload || !mod || !cLoadPartGaf) throw new Error('Invalid scene item gaf');
+                var ptr = mod._malloc(payload.length);
+                mod.HEAPU8.set(payload, ptr);
+                cLoadPartGaf('scene_item', assetRaw, ptr, payload.length);
+                mod._free(ptr);
+                window.__popcPartAtlases[cacheKey] = img;
+                partCache.set(cacheKey, { status: 'ready', img: img, hairTintStyle: 'none' });
+              })().catch(function () {
+                partCache.set(cacheKey, { status: 'missing' });
+              });
+              partCache.set(cacheKey, { status: 'loading', promise: req });
+              pending.push(req);
+            })(asset, key);
+          }
+        }
+        if (pending.length === 0) return Promise.resolve();
+        return Promise.allSettled(pending);
+      }
+
+      window.popcPreloadSceneItemAssets = preloadSceneItemAssets;
 
       var sceneLoadSeq = 0;
 
@@ -4847,6 +4938,7 @@
 
           var xmlText = new TextDecoder('utf-8').decode(xmlBytes);
           var npcPartsPromise = preloadSceneNpcParts(xmlText);
+          var itemAssetsPromise = preloadSceneItemAssets(island, sceneName, xmlText);
 
           window.__popcAtlas = null;
           var hitPayload = null;
@@ -4861,12 +4953,28 @@
             var entries = await unzipBundle(await zipRes.arrayBuffer());
             if (mySeq !== sceneLoadSeq) return;
             var keys = Object.keys(entries);
+            var atlasKey = null;
+            var atlasSize = -1;
             for (var i = 0; i < keys.length; i++) {
               var k = keys[i];
               var baseName = k.slice(k.lastIndexOf('/') + 1);
+              if (!/\.png$/i.test(baseName)) continue;
               if (baseName === 'bundle.png') {
-                window.__popcAtlas = await decodePng(entries[k]);
+                atlasKey = k;
+                break;
               }
+              if (/^bundle.*\.png$/i.test(baseName)) {
+                if (!atlasKey || !/^bundle.*\.png$/i.test(atlasKey.slice(atlasKey.lastIndexOf('/') + 1)) || entries[k].length > atlasSize) {
+                  atlasKey = k;
+                  atlasSize = entries[k].length;
+                }
+              } else if (!atlasKey || (!/^bundle.*\.png$/i.test(atlasKey.slice(atlasKey.lastIndexOf('/') + 1)) && entries[k].length > atlasSize)) {
+                atlasKey = k;
+                atlasSize = entries[k].length;
+              }
+            }
+            if (atlasKey) {
+              window.__popcAtlas = await decodePng(entries[atlasKey]);
             }
             for (var j = 0; j < keys.length; j++) {
               var k2 = keys[j];
@@ -4943,7 +5051,7 @@
           }
 
           await Promise.race([
-            npcPartsPromise,
+            Promise.allSettled([npcPartsPromise, itemAssetsPromise]),
             new Promise(function (resolve) { setTimeout(resolve, 2500); })
           ]);
           if (mySeq !== sceneLoadSeq) return;
@@ -4977,25 +5085,147 @@
 
       var authUser = '';
       var authPassHash = '';
+      var authDbid = '';
+      var lookSaveTimer = null;
+
+      function serializeLookForServer() {
+        var fallback = '1,0xfdeee6,0x543525,squint,1,empty,empty,char1,char2,char1,empty,empty,empty,empty';
+        if (!cGetLookJson) return fallback;
+        var look = null;
+        try { look = JSON.parse(cGetLookJson()); } catch (_) {}
+        if (!look) return fallback;
+        var gCode = (String(look.gender || '').toLowerCase() === 'female') ? '0' : '1';
+        var skinHex = '0x' + ((look.skinColor >>> 0) & 0xFFFFFF).toString(16).padStart(6, '0');
+        var hairHex = '0x' + ((look.hairColor >>> 0) & 0xFFFFFF).toString(16).padStart(6, '0');
+        function cleanPart(v, defVal) {
+          var s = String(v || '').trim();
+          return s ? s.replace(/,/g, '') : defVal;
+        }
+        return [
+          gCode,
+          skinHex,
+          hairHex,
+          cleanPart(look.eyeState, 'squint'),
+          cleanPart(look.mouth, '1'),
+          cleanPart(look.marks, 'empty'),
+          cleanPart(look.facial, 'empty'),
+          cleanPart(look.hair, 'bald'),
+          cleanPart(look.shirt, 'char2'),
+          cleanPart(look.pants, 'char1'),
+          cleanPart(look.pack, 'empty'),
+          cleanPart(look.item, 'empty'),
+          cleanPart(look.overshirt, 'empty'),
+          cleanPart(look.overpants, 'empty')
+        ].join(',');
+      }
+
+      function applyServerLookString(lookStr) {
+        if (!lookStr || !cSetLookPart || !cSetLookColor) return false;
+        var parts = String(lookStr).split(',');
+        if (parts.length < 10) return false;
+        /* Ignore server placeholder stub where marks/facial/hair/shirt/pants are all literal "1". */
+        if (parts[5] === '1' && parts[6] === '1' && parts[7] === '1' && parts[8] === '1' && parts[9] === '1') {
+          return false;
+        }
+        function parseRgb(tok) {
+          var s = String(tok || '').trim();
+          if (!s) return NaN;
+          if (/^0x/i.test(s)) return parseInt(s.slice(2), 16);
+          if (/^#/.test(s)) return parseInt(s.slice(1), 16);
+          return parseInt(s, 10);
+        }
+        var skinRgb = parseRgb(parts[1]);
+        var hairRgb = parseRgb(parts[2]);
+        if (!isNaN(skinRgb)) cSetLookColor(0, skinRgb >>> 0);
+        if (!isNaN(hairRgb)) cSetLookColor(1, hairRgb >>> 0);
+        var slotMap = [
+          [3, 'eyeState'],
+          [4, 'mouth'],
+          [5, 'marks'],
+          [6, 'facial'],
+          [7, 'hair'],
+          [8, 'shirt'],
+          [9, 'pants'],
+          [10, 'pack'],
+          [11, 'item'],
+          [12, 'overshirt'],
+          [13, 'overpants']
+        ];
+        for (var i = 0; i < slotMap.length; i++) {
+          var idx = slotMap[i][0];
+          if (idx >= parts.length) continue;
+          var val = String(parts[idx] || '').trim();
+          if (val) cSetLookPart(slotMap[i][1], val);
+        }
+        return true;
+      }
+
+      function schedulePersistLook() {
+        if (!authUser || !authPassHash || !cGetLookJson) return;
+        if (lookSaveTimer) clearTimeout(lookSaveTimer);
+        lookSaveTimer = setTimeout(function () {
+          lookSaveTimer = null;
+          if (!authUser || !authPassHash) return;
+          postAuthForm('/change_look.php', {
+            dbid: authDbid || '',
+            look: serializeLookForServer()
+          }).catch(function () {});
+        }, 450);
+      }
 
       window.popcSubmitLogin = async function (username, password) {
         if (!cLoginResult) return;
         try {
           var hash = md5Hex(password);
-          var body = 'login=' + encodeURIComponent(username) + '&pass_hash=' + encodeURIComponent(hash);
-          var res = await fetch(cfg.apiBase + '/login.php', {
+          var endpoint = isSaveAccountMode ? '/reguser.php' : '/login.php';
+          var formParts = [
+            'login=' + encodeURIComponent(username),
+            'pass_hash=' + encodeURIComponent(hash)
+          ];
+          if (isSaveAccountMode) {
+            var curGender = '1';
+            if (cGetLookJson) {
+              try {
+                var curLook = JSON.parse(cGetLookJson());
+                if (curLook && String(curLook.gender || '').toLowerCase() === 'female') curGender = '0';
+              } catch (_) {}
+            }
+            formParts.push('fname=' + encodeURIComponent('Poptropican'));
+            formParts.push('lname=' + encodeURIComponent('Hero'));
+            formParts.push('age=12');
+            formParts.push('gender=' + encodeURIComponent(curGender));
+            formParts.push('look=' + encodeURIComponent(serializeLookForServer()));
+          }
+          var res = await fetch(cfg.apiBase + endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: body
+            body: formParts.join('&')
           });
           var text = await res.text();
           var params = new URLSearchParams(text);
           if (res.ok && params.get('answer') === 'ok') {
             authUser = username;
             authPassHash = hash;
+            authDbid = params.get('dbid') || '';
+            var jsonPayload = null;
+            var jRaw = params.get('json');
+            if (jRaw) {
+              try { jsonPayload = JSON.parse(jRaw); } catch (_) {}
+            }
+            if (jsonPayload && typeof jsonPayload === 'object') {
+              if (!authDbid && jsonPayload.dbid) authDbid = String(jsonPayload.dbid);
+              if (typeof jsonPayload.credits === 'number') userCredits = jsonPayload.credits;
+              if (typeof jsonPayload.memstatus === 'string') userMemStatus = jsonPayload.memstatus;
+              if (jsonPayload.items && typeof jsonPayload.items === 'object') {
+                Object.keys(jsonPayload.items).forEach(function (id) { ownedItemIds.add(String(id)); });
+              }
+              if (!isSaveAccountMode && typeof jsonPayload.look === 'string' && jsonPayload.look) {
+                applyServerLookString(jsonPayload.look);
+              }
+            }
             refreshAccountState();
-            var isl = params.get('island') || 'hub';
-            var room = params.get('last_room') || 'homeHub';
+            var isl = (jsonPayload && jsonPayload.island) || params.get('island') || 'hub';
+            var room = (jsonPayload && jsonPayload.last_room) || params.get('last_room') || 'homeHub';
             if (room.indexOf('.') !== -1) {
               var parts = room.split('.');
               if (parts.length >= 4 && parts[0] === 'game' && parts[1] === 'scenes') {
@@ -5003,12 +5233,19 @@
                 room = parts[3];
               }
             }
+            if (String(isl).toLowerCase() === 'hub' && String(room).toLowerCase() === 'town') {
+              isl = 'hub';
+              room = 'homeHub';
+            }
             cLoginResult(1, username, isl, room, '');
           } else {
-            cLoginResult(0, '', '', '', params.get('message') || 'Invalid username or password.');
+            var defaultErr = isSaveAccountMode
+              ? 'Could not create account. Try another username.'
+              : 'Invalid username or password.';
+            cLoginResult(0, '', '', '', params.get('message') || defaultErr);
           }
         } catch (err) {
-          cLoginResult(0, '', '', '', 'Login request failed: ' + err.message);
+          cLoginResult(0, '', '', '', 'Account request failed: ' + err.message);
         }
       };
 
@@ -5128,13 +5365,14 @@
       var dailyLastClaimTs = 0;
       var dailyClaimedToday = false;
       var ownedItemIds = new Set();
+      var equippedStoreItemId = '';
       var storeArtCache = new Map();
+      var storeItemLookCache = new Map();
 
       var hudAccountPill = document.getElementById('popHudAccountPill');
       var hudUsernameEl = document.getElementById('popHudUsername');
       var hudMemberBadgeEl = document.getElementById('popHudMemberBadge');
       var hudCreditsEl = document.getElementById('popHudCredits');
-      var hudDailyBtn = document.getElementById('popHudDailyBtn');
       var storeMemberBadgeEl = document.getElementById('popStoreMemberBadge');
       var storeDailyBtn = document.getElementById('popStoreDailyBtn');
 
@@ -5248,7 +5486,6 @@
         if (hudAccountPill) hudAccountPill.classList.toggle('is-visible', loggedIn);
         if (hudMemberBadgeEl) hudMemberBadgeEl.classList.toggle('is-member', isMember);
         if (storeMemberBadgeEl) storeMemberBadgeEl.classList.toggle('is-member', isMember);
-        if (hudDailyBtn) hudDailyBtn.classList.toggle('is-visible', loggedIn && !dailyClaimedToday);
         var dailyBal = document.getElementById('popDailyBalanceLabel');
         if (dailyBal) dailyBal.textContent = 'Balance: ' + userCredits + ' Credits';
       }
@@ -5375,9 +5612,15 @@
 
         storeGridEl.innerHTML = slice.map(function (it) {
           var owned = ownedItemIds.has(it.id);
+          var equipped = owned && equippedStoreItemId === it.id;
           var cached = storeArtCache.get(it.id);
           var src = (cached && cached.url) ? cached.url : STORE_FALLBACK_SVG;
           var priceText = it.price > 0 ? String(it.price) : 'FREE';
+          var actionBtn = owned
+            ? ('<button type="button" class="pop-store-equip-btn' + (equipped ? ' is-equipped' : '') + '" data-store-equip="' + escapeHtml(it.id) + '" data-pop-clickable="1">' +
+                (equipped ? 'EQUIPPED' : 'EQUIP') +
+              '</button>')
+            : ('<button type="button" class="pop-store-buy-btn" data-store-buy="' + escapeHtml(it.id) + '" data-pop-clickable="1">BUY</button>');
           return '<div class="pop-store-card">' +
             '<div class="pop-store-art-wrap"><img class="pop-store-art" data-store-art="' + escapeHtml(it.id) + '" src="' + src + '" alt="' + escapeHtml(it.name) + '" draggable="false" /></div>' +
             '<div class="pop-store-name">' + escapeHtml(it.name) + '</div>' +
@@ -5388,9 +5631,7 @@
               '</svg>' +
               '<span>' + priceText + '</span>' +
             '</div>' +
-            '<button type="button" class="pop-store-buy-btn' + (owned ? ' is-owned' : '') + '" data-store-buy="' + escapeHtml(it.id) + '" data-pop-clickable="1"' + (owned ? ' disabled' : '') + '>' +
-              (owned ? 'OWNED' : 'BUY') +
-            '</button>' +
+            actionBtn +
           '</div>';
         }).join('');
 
@@ -5444,8 +5685,88 @@
           }
         });
       }
+      async function fetchStoreItemLook(itemId) {
+        var key = String(itemId || '');
+        if (!key) return null;
+        if (storeItemLookCache.has(key)) return storeItemLookCache.get(key);
+        var url = cfg.assetBase + 'resources/data/items/store/item' + encodeURIComponent(key) + '.xml';
+        var parsed = null;
+        try {
+          var res = await fetch(url);
+          if (res.ok) {
+            var xml = (await res.text()).replace(/<!--[\s\S]*?-->/g, '');
+            var lookMatch = /<look\b[^>]*>([\s\S]*?)<\/look>/i.exec(xml);
+            if (lookMatch) {
+              var block = lookMatch[1];
+              var slots = ['hair', 'shirt', 'pants', 'mouth', 'facial', 'marks', 'overshirt', 'overpants', 'pack', 'item', 'item2', 'eyes', 'eyeState'];
+              var parts = {};
+              var count = 0;
+              for (var i = 0; i < slots.length; i++) {
+                var re = new RegExp('<' + slots[i] + '\\b[^>]*>([^<]+)<\\/' + slots[i] + '>', 'i');
+                var m = re.exec(block);
+                if (m && m[1].trim()) {
+                  parts[slots[i]] = m[1].trim();
+                  count++;
+                }
+              }
+              var skinM = /<skinColor\b[^>]*>([^<]+)<\/skinColor>/i.exec(block);
+              var hairM = /<hairColor\b[^>]*>([^<]+)<\/hairColor>/i.exec(block);
+              var skinColor = skinM ? parseInt(skinM[1].trim(), 16) : NaN;
+              var hairColor = hairM ? parseInt(hairM[1].trim(), 16) : NaN;
+              if (count > 0 || !isNaN(skinColor) || !isNaN(hairColor)) {
+                parsed = { parts: parts, skinColor: skinColor, hairColor: hairColor };
+              }
+            }
+          }
+        } catch (_) {}
+        storeItemLookCache.set(key, parsed);
+        return parsed;
+      }
+
+      async function equipStoreItem(itemId) {
+        var id = String(itemId || '');
+        if (!id) return;
+        var item = storeCatalogById[id];
+        var itemName = item ? item.name : ('Store Item ' + id);
+        var lookData = await fetchStoreItemLook(id);
+        var applied = false;
+        if (lookData) {
+          if (!isNaN(lookData.skinColor) && cSetLookColor) {
+            cSetLookColor(0, lookData.skinColor >>> 0);
+            applied = true;
+          }
+          if (!isNaN(lookData.hairColor) && cSetLookColor) {
+            cSetLookColor(1, lookData.hairColor >>> 0);
+            applied = true;
+          }
+          if (cSetLookPart && lookData.parts) {
+            Object.keys(lookData.parts).forEach(function (slot) {
+              cSetLookPart(slot, lookData.parts[slot]);
+              applied = true;
+            });
+          }
+        }
+        if (!applied && cSetLookPreset) {
+          var numericId = parseInt(id, 10) || 0;
+          cSetLookPreset(numericId);
+        }
+        equippedStoreItemId = id;
+        window.popcPlaySfx('effects/get_gem_13.mp3', 0.72);
+        schedulePersistLook();
+        renderCostumizer(true);
+        renderStoreGrid();
+        renderQuestsAndBackpack();
+        setStoreNotice('Equipped ' + itemName + '!', false);
+        showSceneToast('Equipped ' + itemName + '!');
+      }
+
       if (storeGridEl) {
         storeGridEl.addEventListener('click', function (e) {
+          var equipBtn = e.target && e.target.closest ? e.target.closest('[data-store-equip]') : null;
+          if (equipBtn) {
+            equipStoreItem(equipBtn.getAttribute('data-store-equip'));
+            return;
+          }
           var btn = e.target && e.target.closest ? e.target.closest('[data-store-buy]') : null;
           if (!btn || btn.disabled) return;
           var itemId = btn.getAttribute('data-store-buy');
@@ -5581,11 +5902,23 @@
           } else {
             questsTabPurchased.innerHTML = storeItems.map(function (id) {
               var item = storeCatalogById[id];
+              var equipped = (equippedStoreItemId === id);
               return '<div class="pop-quest-row"><span>' + escapeHtml(item ? item.name : ('Store Item ' + id)) + '</span>' +
-                '<span class="pop-quest-badge is-done">OWNED</span></div>';
+                '<button type="button" class="pop-store-equip-btn' + (equipped ? ' is-equipped' : '') + '" data-store-equip="' + escapeHtml(id) + '" data-pop-clickable="1">' +
+                (equipped ? 'EQUIPPED' : 'EQUIP') +
+                '</button></div>';
             }).join('');
           }
         }
+      }
+
+      if (questsTabPurchased) {
+        questsTabPurchased.addEventListener('click', function (e) {
+          var equipBtn = e.target && e.target.closest ? e.target.closest('[data-store-equip]') : null;
+          if (equipBtn) {
+            equipStoreItem(equipBtn.getAttribute('data-store-equip'));
+          }
+        });
       }
 
       if (questsTabsEl) {
@@ -5731,7 +6064,6 @@
       }
 
       if (storeDailyBtn) storeDailyBtn.addEventListener('click', openDailyBonusModal);
-      if (hudDailyBtn) hudDailyBtn.addEventListener('click', openDailyBonusModal);
       if (setDailyBtn) setDailyBtn.addEventListener('click', openDailyBonusModal);
       if (dailyCloseBtn) dailyCloseBtn.addEventListener('click', closeDailyBonusModal);
       if (dailyDoneBtn) dailyDoneBtn.addEventListener('click', closeDailyBonusModal);
@@ -6124,24 +6456,28 @@
           if (outfitBtn && cSetLookPreset) {
             cSetLookPreset(parseInt(outfitBtn.getAttribute('data-outfit-idx'), 10) || 0);
             renderCostumizer(true);
+            schedulePersistLook();
             return;
           }
           var skinBtn = e.target && e.target.closest ? e.target.closest('[data-skin-rgb]') : null;
           if (skinBtn && cSetLookColor) {
             cSetLookColor(0, parseInt(skinBtn.getAttribute('data-skin-rgb'), 10) >>> 0);
             renderCostumizer(true);
+            schedulePersistLook();
             return;
           }
           var hairBtn = e.target && e.target.closest ? e.target.closest('[data-hair-rgb]') : null;
           if (hairBtn && cSetLookColor) {
             cSetLookColor(1, parseInt(hairBtn.getAttribute('data-hair-rgb'), 10) >>> 0);
             renderCostumizer(true);
+            schedulePersistLook();
             return;
           }
           var partBtn = e.target && e.target.closest ? e.target.closest('[data-part-slot]') : null;
           if (partBtn && cSetLookPart) {
             cSetLookPart(partBtn.getAttribute('data-part-slot'), partBtn.getAttribute('data-part-id'));
             renderCostumizer(true);
+            schedulePersistLook();
           }
         });
       }
@@ -6354,6 +6690,8 @@
         setLogoutBtn.addEventListener('click', function () {
           authUser = '';
           authPassHash = '';
+          authDbid = '';
+          equippedStoreItemId = '';
           userCredits = 0;
           userMemStatus = '';
           dailyClaimsCount = 0;
@@ -6478,7 +6816,10 @@
           if (!isNaN(evId)) {
             playClickSfxForEvent(evId);
             cUiEvent(evId);
-            if (evId === 17 || evId === 18) renderCostumizer(true);
+            if (evId === 17 || evId === 18) {
+              renderCostumizer(true);
+              schedulePersistLook();
+            }
           }
         } else {
           var clickable = e.target && e.target.closest ? e.target.closest('[data-pop-clickable="1"]') : null;
@@ -6549,7 +6890,7 @@
         window.requestAnimationFrame(rafLoop);
       }
 
-      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261216d'; } })]).then(function (results) {
+      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261216g'; } })]).then(function (results) {
         mod = results[1];
         cInit = mod.cwrap('popc_init', 'number', ['number', 'number']);
         cResize = mod.cwrap('popc_resize', null, ['number', 'number']);

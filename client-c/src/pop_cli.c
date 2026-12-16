@@ -752,6 +752,90 @@ int pop_cli_cmd_inspect(pop_arena_t *arena, const char *bundle_path) {
     return 0;
 }
 
+static void scan_zip_for_gaf_and_png(const char *zip_path, bool *has_gaf, bool *has_png) {
+    FILE *fp = fopen(zip_path, "rb");
+    if (!fp) return;
+    if (fseek(fp, 0, SEEK_END) != 0) {
+        fclose(fp);
+        return;
+    }
+    long sz = ftell(fp);
+    if (sz <= 22 || sz > 64L * 1024L * 1024L) {
+        fclose(fp);
+        return;
+    }
+    /* Read up to the last 64 KB to locate the End of Central Directory record. */
+    long tail_len = sz < 65557L ? sz : 65557L;
+    if (fseek(fp, sz - tail_len, SEEK_SET) != 0) {
+        fclose(fp);
+        return;
+    }
+    uint8_t *tail = (uint8_t *)malloc((size_t)tail_len);
+    if (!tail) {
+        fclose(fp);
+        return;
+    }
+    if (fread(tail, 1, (size_t)tail_len, fp) != (size_t)tail_len) {
+        free(tail);
+        fclose(fp);
+        return;
+    }
+    long eocd = -1;
+    for (long p = tail_len - 22; p >= 0; p--) {
+        if (tail[p] == 0x50 && tail[p + 1] == 0x4B &&
+            tail[p + 2] == 0x05 && tail[p + 3] == 0x06) {
+            eocd = p;
+            break;
+        }
+    }
+    if (eocd < 0) {
+        free(tail);
+        fclose(fp);
+        return;
+    }
+    uint32_t cd_size = (uint32_t)tail[eocd + 12] |
+                       ((uint32_t)tail[eocd + 13] << 8) |
+                       ((uint32_t)tail[eocd + 14] << 16) |
+                       ((uint32_t)tail[eocd + 15] << 24);
+    uint32_t cd_off  = (uint32_t)tail[eocd + 16] |
+                       ((uint32_t)tail[eocd + 17] << 8) |
+                       ((uint32_t)tail[eocd + 18] << 16) |
+                       ((uint32_t)tail[eocd + 19] << 24);
+    free(tail);
+    if (cd_size == 0 || (long)cd_off + (long)cd_size > sz || cd_size > 4U * 1024U * 1024U) {
+        fclose(fp);
+        return;
+    }
+    uint8_t *cd = (uint8_t *)malloc(cd_size);
+    if (!cd) {
+        fclose(fp);
+        return;
+    }
+    if (fseek(fp, (long)cd_off, SEEK_SET) == 0 && fread(cd, 1, cd_size, fp) == cd_size) {
+        size_t pos = 0;
+        while (pos + 46 <= cd_size) {
+            if (cd[pos] != 0x50 || cd[pos + 1] != 0x4B ||
+                cd[pos + 2] != 0x01 || cd[pos + 3] != 0x02) {
+                break;
+            }
+            uint16_t name_len  = (uint16_t)cd[pos + 28] | ((uint16_t)cd[pos + 29] << 8);
+            uint16_t extra_len = (uint16_t)cd[pos + 30] | ((uint16_t)cd[pos + 31] << 8);
+            uint16_t comm_len  = (uint16_t)cd[pos + 32] | ((uint16_t)cd[pos + 33] << 8);
+            if (pos + 46 + name_len > cd_size) break;
+            if (name_len >= 4) {
+                const char *ext = (const char *)(cd + pos + 46 + name_len - 4);
+                char ext4[5];
+                ext4[0] = ext[0]; ext4[1] = ext[1]; ext4[2] = ext[2]; ext4[3] = ext[3]; ext4[4] = '\0';
+                if (ascii_ieq(ext4, ".gaf")) *has_gaf = true;
+                else if (ascii_ieq(ext4, ".png")) *has_png = true;
+            }
+            pos += 46 + name_len + extra_len + comm_len;
+        }
+    }
+    free(cd);
+    fclose(fp);
+}
+
 int pop_cli_cmd_verify_all(pop_arena_t *arena, const char *assets_dir) {
     double t0 = monotonic_ms();
     char scenes_root[POP_PATH_MAX];
@@ -784,6 +868,7 @@ int pop_cli_cmd_verify_all(pop_arena_t *arena, const char *assets_dir) {
     size_t warn_dialog_cycles = 0;
     size_t warn_item_oob = 0;
     size_t warn_npc_coords = 0;
+    size_t warn_missing_render_assets = 0;
 
     size_t total_doors = 0;
     size_t total_npcs = 0;
@@ -918,6 +1003,44 @@ int pop_cli_cmd_verify_all(pop_arena_t *arena, const char *assets_dir) {
             }
         }
 
+        /* Verify renderable GAF + PNG atlas assets exist (catches blank rooms). */
+        if (scene.layer_count > 0 && !pop_str_eq(scene.scene_type, "cutscene")) {
+            char rel_no_ext[POP_PATH_MAX];
+            size_t rlen = strlen(rel);
+            const char *suf = ".bundle.xml";
+            size_t slen = strlen(suf);
+            if (rlen > slen && rlen - slen < sizeof(rel_no_ext)) {
+                memcpy(rel_no_ext, rel, rlen - slen);
+                rel_no_ext[rlen - slen] = '\0';
+                bool has_gaf = false;
+                bool has_png = false;
+                char zpath[POP_PATH_MAX];
+                int zn = snprintf(zpath, sizeof(zpath), "%s/resources/assets/scenes/%s/bundle.zip",
+                                  assets_dir, rel_no_ext);
+                if (zn > 0 && (size_t)zn < sizeof(zpath)) {
+                    scan_zip_for_gaf_and_png(zpath, &has_gaf, &has_png);
+                }
+                if (!has_gaf || !has_png) {
+                    for (size_t li = 0; li < scene.layer_count && (!has_gaf || !has_png); li++) {
+                        if (scene.layers[li].asset.len == 0) continue;
+                        char lname[128];
+                        size_t ll = scene.layers[li].asset.len;
+                        if (ll >= sizeof(lname)) ll = sizeof(lname) - 1;
+                        memcpy(lname, scene.layers[li].asset.data, ll);
+                        lname[ll] = '\0';
+                        zn = snprintf(zpath, sizeof(zpath), "%s/resources/assets/scenes/%s/%s",
+                                      assets_dir, rel_no_ext, lname);
+                        if (zn > 0 && (size_t)zn < sizeof(zpath)) {
+                            scan_zip_for_gaf_and_png(zpath, &has_gaf, &has_png);
+                        }
+                    }
+                }
+                if (!has_gaf || !has_png) {
+                    warn_missing_render_assets++;
+                }
+            }
+        }
+
         if (scene_ok) {
             passed_scenes++;
         } else {
@@ -928,7 +1051,7 @@ int pop_cli_cmd_verify_all(pop_arena_t *arena, const char *assets_dir) {
     double elapsed_ms = monotonic_ms() - t0;
     size_t total_warnings = warn_zero_bounds + warn_missing_doors + warn_unparsed_doors +
                             warn_bad_door_coords + warn_dialog_empty + warn_dialog_cycles +
-                            warn_item_oob + warn_npc_coords;
+                            warn_item_oob + warn_npc_coords + warn_missing_render_assets;
 
     printf("\n+-------------------------------------+--------------+\n");
     printf("| verify-all summary                  | value        |\n");
@@ -955,6 +1078,7 @@ int pop_cli_cmd_verify_all(pop_arena_t *arena, const char *assets_dir) {
     printf("|   dialog empty entries              | %12zu |\n", warn_dialog_empty);
     printf("|   dialog circular links             | %12zu |\n", warn_dialog_cycles);
     printf("|   non-finite NPC coordinates        | %12zu |\n", warn_npc_coords);
+    printf("|   scenes missing GAF/PNG atlas      | %12zu |\n", warn_missing_render_assets);
     printf("+-------------------------------------+--------------+\n");
     printf("| arena peak usage (bytes)            | %12zu |\n", arena->peak);
     printf("| elapsed wall time (ms)              | %12.1f |\n", elapsed_ms);

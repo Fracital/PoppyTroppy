@@ -7,6 +7,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define POP_GAF_MAX_FRAMES 64u
+
 typedef struct PopGafAtlasElement {
     uint32_t id;        /* elementAtlasIndex from TagDefineAtlas */
     uint32_t atlas_id;  /* atlasIndex (1-based atlas texture id) */
@@ -34,6 +36,11 @@ typedef struct PopGafPlacement {
     int32_t depth;
 } PopGafPlacement;
 
+typedef struct PopGafFrame {
+    PopGafPlacement *placements;
+    size_t placement_count;
+} PopGafFrame;
+
 typedef struct PopGafTrigger {
     char name[48];
     float left;
@@ -59,6 +66,9 @@ typedef struct PopGafScene {
     PopGafPlacement *placements;
     size_t placement_count;
 
+    PopGafFrame *frames;
+    size_t frame_count;
+
     PopGafTrigger *triggers;
     size_t trigger_count;
 } PopGafScene;
@@ -66,9 +76,19 @@ typedef struct PopGafScene {
 /*
  * Parse an already-inflated GAF v4/v5 binary payload (starting immediately
  * after the 10-byte "CAG\0"/"GAF\0" header) into arena-allocated atlas
- * elements and flattened, depth-sorted frame-1 placements.
+ * elements, flattened depth-sorted frame-1 placements, and multi-frame
+ * timeline data (up to POP_GAF_MAX_FRAMES frames).
  */
 bool pop_gaf_parse(pop_arena_t *arena, const uint8_t *payload, size_t payload_len,
                    PopGafScene *out_scene);
+
+/*
+ * Sample the GAF scene timeline at time_sec (using scene->fps, defaulting to
+ * 30 fps) into caller-provided buffer out (at most max_out placements).
+ * Returns the number of placements written. When frame_count <= 1, copies
+ * scene->placements directly.
+ */
+size_t pop_gaf_sample_frame(const PopGafScene *scene, float time_sec,
+                            PopGafPlacement *out, size_t max_out);
 
 #endif

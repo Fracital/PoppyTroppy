@@ -29,7 +29,12 @@ static void copy_cstr(const char *src, char *dst, size_t cap) {
         dst[0] = '\0';
         return;
     }
-    snprintf(dst, cap, "%s", src);
+    size_t n = strlen(src);
+    if (n >= cap) {
+        n = cap - 1;
+    }
+    memcpy(dst, src, n);
+    dst[n] = '\0';
 }
 
 static char ascii_tolower_ch(char c) {

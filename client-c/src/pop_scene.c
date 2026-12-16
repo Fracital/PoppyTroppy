@@ -257,6 +257,7 @@ static void parse_npcs_node(pop_arena_t *arena, const pop_xml_node_t *npcs_node,
         pop_xml_get_attr(ch, "event", &N->event);
         pop_xml_get_attr(ch, "variant", &N->variant);
         pop_xml_get_attr(ch, "questMarker", &N->quest_marker);
+        N->movie_clip = pop_str_trim(pop_xml_child_text(ch, "movieClip"));
 
         const pop_xml_node_t *pos = pop_xml_find_child(ch, "position");
         if (pos) {

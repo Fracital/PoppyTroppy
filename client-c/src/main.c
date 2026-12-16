@@ -1,5 +1,8 @@
 #include "pop_arena.h"
 #include "pop_cli.h"
+#ifdef POP_HAVE_GTK3
+#include "pop_gui.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +37,22 @@ static bool prog_is_legacy_client(const char *argv0) {
     return strcmp(base, "poppytroppy-client") == 0;
 }
 
+static bool has_gui_display(void) {
+    const char *disp = getenv("DISPLAY");
+    if (disp && disp[0]) {
+        return true;
+    }
+    const char *wdisp = getenv("WAYLAND_DISPLAY");
+    return wdisp && wdisp[0];
+}
+
+static bool is_launch_flag(const char *arg) {
+    return strcmp(arg, "--scene") == 0 ||
+           strcmp(arg, "--assets") == 0 ||
+           strcmp(arg, "--tui") == 0 ||
+           strcmp(arg, "--screenshot") == 0;
+}
+
 int main(int argc, char **argv) {
     static const char *const default_scenes[] = {
         "/home/dev/src/poppytroppy/archive/www.poptropica.com/cmg/play/resources/data/scenes/carrot/mainStreet.bundle.xml",
@@ -42,15 +61,63 @@ int main(int argc, char **argv) {
 
     const char *prog = (argc > 0 && argv[0]) ? argv[0] : "poppytroppy";
 
-    if (argc == 1 && !prog_is_legacy_client(prog)) {
-        pop_cli_print_usage(prog);
-        return 0;
-    }
-
     if (argc >= 2 && (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0 ||
                       strcmp(argv[1], "help") == 0)) {
         pop_cli_print_usage(prog);
         return 0;
+    }
+
+    char assets_buf[512];
+    const char *default_assets = resolve_default_assets(assets_buf, sizeof(assets_buf));
+
+    /* Top-level interactive launch: `poppytroppy` with no args, or --scene/--tui/--screenshot. */
+    if (!prog_is_legacy_client(prog) && (argc == 1 || is_launch_flag(argv[1]))) {
+        const char *assets_dir = default_assets;
+        const char *initial_scene = "hub/homeHub";
+        const char *screenshot_path = NULL;
+        bool force_tui = false;
+
+        for (int i = 1; i < argc; i++) {
+            if (strcmp(argv[i], "--scene") == 0 && i + 1 < argc) {
+                initial_scene = argv[++i];
+            } else if (strcmp(argv[i], "--assets") == 0 && i + 1 < argc) {
+                assets_dir = argv[++i];
+            } else if (strcmp(argv[i], "--tui") == 0) {
+                force_tui = true;
+            } else if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
+                screenshot_path = argv[++i];
+            } else {
+                fprintf(stderr, "error: unknown option: %s\n", argv[i]);
+                return 1;
+            }
+        }
+
+        if (screenshot_path) {
+#ifdef POP_HAVE_GTK3
+            return pop_gui_screenshot(assets_dir, initial_scene, screenshot_path);
+#else
+            fprintf(stderr, "error: --screenshot requires GTK3/Cairo support (compiled with HAVE_GTK3=0)\n");
+            return 1;
+#endif
+        }
+
+#ifdef POP_HAVE_GTK3
+        if (!force_tui && has_gui_display()) {
+            return pop_gui_run(assets_dir, initial_scene);
+        }
+#else
+        (void)force_tui;
+        (void)has_gui_display;
+#endif
+
+        pop_arena_t tui_arena;
+        if (!pop_arena_init(&tui_arena, 4u * 1024u * 1024u)) {
+            fprintf(stderr, "error: failed to allocate 4 MiB scene arena\n");
+            return 1;
+        }
+        int tui_rc = pop_cli_cmd_play(&tui_arena, assets_dir, initial_scene);
+        pop_arena_destroy(&tui_arena);
+        return tui_rc;
     }
 
     pop_arena_t arena;
@@ -59,8 +126,6 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    char assets_buf[512];
-    const char *default_assets = resolve_default_assets(assets_buf, sizeof(assets_buf));
     int rc = 0;
 
     if (argc == 1) {
