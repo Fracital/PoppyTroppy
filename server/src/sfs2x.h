@@ -195,6 +195,17 @@ int sfs_ws_recv_frame(int fd, uint8_t *out_opcode, uint8_t **out_payload, size_t
 /* Server WebSocket entry point for /BlueBox/websocket */
 int sfs2x_handle_ws(int fd, const char *sec_ws_key, const char *client_ip);
 
+/* Transport-agnostic SFS2X session API (for embedded modules such as holyWisp) */
+#define SFS2X_MAX_FRAME_LEN (64 * 1024)
+
+typedef struct sfs2x_session sfs2x_session;
+typedef int (*sfs2x_send_fn)(void *ud, const uint8_t *data, size_t len);
+
+sfs2x_session *sfs2x_session_create(const char *client_ip, sfs2x_send_fn send_cb, void *send_ud);
+int            sfs2x_session_on_binary(sfs2x_session *sess, const uint8_t *data, size_t len);
+void           sfs2x_session_destroy(sfs2x_session *sess);
+void           sfs2x_shutdown(void);
+
 #ifdef __cplusplus
 }
 #endif

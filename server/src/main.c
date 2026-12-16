@@ -25,10 +25,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "pt_core.h"
 #include "sfs2x.h"
 
-#define MAX_REQ_BYTES            (256 * 1024)
-#define MAX_PARAMS               128
 #define MAX_CONCURRENT_CONNS     256
 #define MAX_GAME_SCORE           1000000
 #define MAX_USER_CREDITS         1000000
@@ -39,10 +38,33 @@
 #define MAX_ADMIN_GRANT          100000
 #define MAX_STORE_ITEMS          4096
 
+typedef struct {
+    char *data;
+    size_t len;
+} SnapEntry;
+
+typedef struct {
+    char id[65];
+    int price;
+} StoreItem;
+
+struct PtCore {
+    sqlite3         *db;
+    pthread_mutex_t  db_mu;
+    pthread_rwlock_t snap_rwlock;
+    char             db_path[512];
+    char             snap_dir[512];
+    SnapEntry        snap_avatar_parts;
+    SnapEntry        snap_redeemable;
+    SnapEntry        snap_npcs;
+    StoreItem        store_items[MAX_STORE_ITEMS];
+    size_t           store_item_count;
+};
+
+#ifndef POPPYTROPPY_HW_MODULE
 static volatile sig_atomic_t g_running = 1;
 static int g_listen_fd = -1;
-static sqlite3 *g_db = NULL;
-static pthread_mutex_t g_db_mu = PTHREAD_MUTEX_INITIALIZER;
+static PtCore *g_core = NULL;
 static atomic_int g_active_conns = 0;
 
 static char g_db_path[512] = "poppytroppy.db";
@@ -52,43 +74,27 @@ static char g_static_real[PATH_MAX] = "";
 static size_t g_static_real_len = 0;
 static char g_bind_host[128] = "0.0.0.0";
 static int g_bind_port = 8788;
-
-typedef struct {
-    char *data;
-    size_t len;
-} SnapEntry;
-
-static SnapEntry g_snap_avatar_parts = { NULL, 0 };
-static SnapEntry g_snap_redeemable   = { NULL, 0 };
-static SnapEntry g_snap_npcs         = { NULL, 0 };
-
-typedef struct {
-    char id[65];
-    int price;
-} StoreItem;
-
-static StoreItem g_store_items[MAX_STORE_ITEMS];
-static size_t g_store_item_count = 0;
+#endif
 
 static bool parse_i64_strict(const char *s, int64_t *out);
 
-static int store_lookup_price(const char *item_id) {
-    if (!item_id || !item_id[0]) return -1;
-    for (size_t i = 0; i < g_store_item_count; i++) {
-        if (strcmp(g_store_items[i].id, item_id) == 0) {
-            return g_store_items[i].price;
+static int store_lookup_price_locked(const PtCore *core, const char *item_id) {
+    if (!core || !item_id || !item_id[0]) return -1;
+    for (size_t i = 0; i < core->store_item_count; i++) {
+        if (strcmp(core->store_items[i].id, item_id) == 0) {
+            return core->store_items[i].price;
         }
     }
     return -1;
 }
 
-static void store_catalog_parse(const char *buf, size_t len) {
-    g_store_item_count = 0;
+static void store_catalog_parse_locked(PtCore *core, const char *buf, size_t len) {
+    core->store_item_count = 0;
     if (!buf || len == 0) return;
 
     const char *p = buf;
     const char *end = buf + len;
-    while (p < end && g_store_item_count < MAX_STORE_ITEMS) {
+    while (p < end && core->store_item_count < MAX_STORE_ITEMS) {
         const char *id_key = strstr(p, "\"id\":\"");
         if (!id_key || id_key >= end) break;
         const char *id_start = id_key + 6;
@@ -118,7 +124,7 @@ static void store_catalog_parse(const char *buf, size_t len) {
         }
         if (!obj_end) break;
 
-        if (id_len > 0 && id_len < sizeof(g_store_items[0].id)) {
+        if (id_len > 0 && id_len < sizeof(core->store_items[0].id)) {
             char id_buf[65];
             memcpy(id_buf, id_start, id_len);
             id_buf[id_len] = '\0';
@@ -142,10 +148,10 @@ static void store_catalog_parse(const char *buf, size_t len) {
                     int64_t price_val = 0;
                     if (parse_i64_strict(num_buf, &price_val) &&
                         price_val >= 0 && price_val <= MAX_USER_CREDITS &&
-                        store_lookup_price(id_buf) < 0) {
-                        memcpy(g_store_items[g_store_item_count].id, id_buf, id_len + 1);
-                        g_store_items[g_store_item_count].price = (int)price_val;
-                        g_store_item_count++;
+                        store_lookup_price_locked(core, id_buf) < 0) {
+                        memcpy(core->store_items[core->store_item_count].id, id_buf, id_len + 1);
+                        core->store_items[core->store_item_count].price = (int)price_val;
+                        core->store_item_count++;
                     }
                 }
             }
@@ -155,9 +161,9 @@ static void store_catalog_parse(const char *buf, size_t len) {
     }
 }
 
-static void snap_load_one(SnapEntry *e, const char *filename, const char *fallback) {
+static void snap_load_one(const char *snap_dir, SnapEntry *e, const char *filename, const char *fallback) {
     char fp[768];
-    snprintf(fp, sizeof(fp), "%s/%s", g_snap_dir, filename);
+    snprintf(fp, sizeof(fp), "%s/%s", snap_dir, filename);
     FILE *fp_in = fopen(fp, "rb");
     if (fp_in) {
         if (fseek(fp_in, 0, SEEK_END) == 0) {
@@ -183,20 +189,21 @@ static void snap_load_one(SnapEntry *e, const char *filename, const char *fallba
     else e->len = 0;
 }
 
-static void snap_cache_init(void) {
-    snap_load_one(&g_snap_avatar_parts, "get_avatar_parts.php", "{\"M\":{},\"F\":{}}");
-    snap_load_one(&g_snap_redeemable, "list_redeemable_items.php", "items_info={}");
-    snap_load_one(&g_snap_npcs, "npcs.php", "[]");
-    store_catalog_parse(g_snap_redeemable.data, g_snap_redeemable.len);
+static void snap_cache_load_locked(PtCore *core) {
+    snap_load_one(core->snap_dir, &core->snap_avatar_parts, "get_avatar_parts.php", "{\"M\":{},\"F\":{}}");
+    snap_load_one(core->snap_dir, &core->snap_redeemable, "list_redeemable_items.php", "items_info={}");
+    snap_load_one(core->snap_dir, &core->snap_npcs, "npcs.php", "[]");
+    store_catalog_parse_locked(core, core->snap_redeemable.data, core->snap_redeemable.len);
 }
 
-static void snap_cache_free(void) {
-    free(g_snap_avatar_parts.data);
-    free(g_snap_redeemable.data);
-    free(g_snap_npcs.data);
-    g_snap_avatar_parts.data = NULL; g_snap_avatar_parts.len = 0;
-    g_snap_redeemable.data = NULL;   g_snap_redeemable.len = 0;
-    g_snap_npcs.data = NULL;         g_snap_npcs.len = 0;
+static void snap_cache_free_locked(PtCore *core) {
+    free(core->snap_avatar_parts.data);
+    free(core->snap_redeemable.data);
+    free(core->snap_npcs.data);
+    core->snap_avatar_parts.data = NULL; core->snap_avatar_parts.len = 0;
+    core->snap_redeemable.data = NULL;   core->snap_redeemable.len = 0;
+    core->snap_npcs.data = NULL;         core->snap_npcs.len = 0;
+    core->store_item_count = 0;
 }
 
 /* Constant-time string comparison for password hashes */
@@ -262,10 +269,10 @@ typedef struct {
 } Buf;
 
 static void buf_init(Buf *b) {
-    b->cap = 1024;
+    /* Lazy allocation avoids malloc/free on endpoints that emit static or cached buffers. */
+    b->cap = 0;
     b->len = 0;
-    b->data = malloc(b->cap);
-    if (b->data) b->data[0] = '\0';
+    b->data = NULL;
 }
 
 static void buf_free(Buf *b) {
@@ -385,17 +392,7 @@ static char *url_decode(const char *s, size_t len) {
     return out;
 }
 
-typedef struct {
-    char *key;
-    char *val;
-} Param;
-
-typedef struct {
-    Param items[MAX_PARAMS];
-    int count;
-} Params;
-
-static void params_free(Params *ps) {
+void pt_params_free(Params *ps) {
     for (int i = 0; i < ps->count; i++) {
         free(ps->items[i].key);
         free(ps->items[i].val);
@@ -403,7 +400,7 @@ static void params_free(Params *ps) {
     ps->count = 0;
 }
 
-static void params_parse(Params *ps, const char *qs) {
+void pt_params_parse(Params *ps, const char *qs) {
     if (!qs || !*qs) return;
     const char *p = qs;
     while (*p && ps->count < MAX_PARAMS) {
@@ -437,15 +434,23 @@ static const char *param_get(const Params *ps, const char *key, const char *def)
     return def;
 }
 
-static int db_init(const char *path) {
-    if (sqlite3_open(path, &g_db) != SQLITE_OK) {
-        fprintf(stderr, "sqlite3_open(%s) failed: %s\n", path, sqlite3_errmsg(g_db));
+static int db_init(sqlite3 **out_db, const char *path, char *err_out, size_t err_cap) {
+    sqlite3 *db = NULL;
+    if (sqlite3_open(path, &db) != SQLITE_OK) {
+        const char *msg = db ? sqlite3_errmsg(db) : "out of memory";
+        if (err_out && err_cap) {
+            snprintf(err_out, err_cap, "sqlite3_open(%s) failed: %s", path, msg);
+        } else {
+            fprintf(stderr, "sqlite3_open(%s) failed: %s\n", path, msg);
+        }
+        if (db) sqlite3_close(db);
         return -1;
     }
-    sqlite3_busy_timeout(g_db, 5000);
+    sqlite3_busy_timeout(db, 5000);
     const char *schema =
         "PRAGMA journal_mode=WAL;"
         "PRAGMA synchronous=NORMAL;"
+        "PRAGMA foreign_keys=ON;"
         "PRAGMA temp_store=MEMORY;"
         "PRAGMA cache_size=-4000;"
         "PRAGMA mmap_size=33554432;"
@@ -538,18 +543,24 @@ static int db_init(const char *path) {
         "CREATE INDEX IF NOT EXISTS idx_closet_looks_user ON closet_looks(user_id);"
         "CREATE INDEX IF NOT EXISTS idx_wallet_ledger_user ON wallet_ledger(user_id, id DESC);";
     char *err = NULL;
-    if (sqlite3_exec(g_db, schema, NULL, NULL, &err) != SQLITE_OK) {
-        fprintf(stderr, "sqlite3 schema error: %s\n", err ? err : "unknown");
+    if (sqlite3_exec(db, schema, NULL, NULL, &err) != SQLITE_OK) {
+        if (err_out && err_cap) {
+            snprintf(err_out, err_cap, "sqlite3 schema error: %s", err ? err : "unknown");
+        } else {
+            fprintf(stderr, "sqlite3 schema error: %s\n", err ? err : "unknown");
+        }
         sqlite3_free(err);
+        sqlite3_close(db);
         return -1;
     }
+    *out_db = db;
     return 0;
 }
 
-static void db_ledger_record(int64_t uid, int64_t delta, int64_t balance_after,
+static void db_ledger_record(sqlite3 *db, int64_t uid, int64_t delta, int64_t balance_after,
                              const char *reason, const char *item_id) {
     sqlite3_stmt *st = NULL;
-    if (sqlite3_prepare_v2(g_db,
+    if (sqlite3_prepare_v2(db,
             "INSERT INTO wallet_ledger (user_id, delta, balance_after, reason, item_id) "
             "VALUES (?1, ?2, ?3, ?4, ?5)",
             -1, &st, NULL) == SQLITE_OK) {
@@ -581,7 +592,7 @@ static int64_t get_daily_cooldown_sec(void) {
 }
 
 /* Authenticate user by login + pass_hash (or dbid + pass_hash). Returns user_id or -1. */
-static int64_t db_auth_user(const Params *ps) {
+static int64_t db_auth_user(sqlite3 *db, const Params *ps) {
     const char *login = param_get(ps, "login", "");
     const char *pass_hash = param_get(ps, "pass_hash", "");
     const char *dbid_s = param_get(ps, "dbid", "");
@@ -592,7 +603,7 @@ static int64_t db_auth_user(const Params *ps) {
 
     if (login[0]) {
         if (!is_valid_login(login)) return -1;
-        if (sqlite3_prepare_v2(g_db,
+        if (sqlite3_prepare_v2(db,
                 "SELECT id, pass_hash FROM users WHERE login=?1",
                 -1, &st, NULL) == SQLITE_OK) {
             sqlite3_bind_text(st, 1, login, -1, SQLITE_TRANSIENT);
@@ -607,7 +618,7 @@ static int64_t db_auth_user(const Params *ps) {
     } else if (dbid_s[0]) {
         int64_t id = 0;
         if (!parse_i64_strict(dbid_s, &id) || id <= 0) return -1;
-        if (sqlite3_prepare_v2(g_db,
+        if (sqlite3_prepare_v2(db,
                 "SELECT id, pass_hash FROM users WHERE id=?1",
                 -1, &st, NULL) == SQLITE_OK) {
             sqlite3_bind_int64(st, 1, id);
@@ -623,6 +634,7 @@ static int64_t db_auth_user(const Params *ps) {
     return uid;
 }
 
+#ifndef POPPYTROPPY_HW_MODULE
 static void send_all(int fd, const char *buf, size_t len) {
     size_t off = 0;
     while (off < len) {
@@ -633,6 +645,16 @@ static void send_all(int fd, const char *buf, size_t len) {
         }
         off += (size_t)n;
     }
+}
+
+static bool origin_is_safe(const char *s, size_t max_len) {
+    if (!s || !s[0]) return false;
+    size_t len = 0;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        if (*p < 0x20u || *p == 0x7Fu) return false;
+        if (++len >= max_len) return false;
+    }
+    return len > 0;
 }
 
 static void send_response(int fd, int code, const char *status, const char *ctype,
@@ -646,7 +668,7 @@ static void send_response(int fd, int code, const char *status, const char *ctyp
                 "Cache-Control: no-store\r\n"
                 "Connection: close\r\n",
                 code, status, ctype, body_len);
-    if (origin && origin[0]) {
+    if (origin && origin_is_safe(origin, 256)) {
         buf_appendf(&hdr,
                     "Access-Control-Allow-Origin: %s\r\n"
                     "Access-Control-Allow-Credentials: true\r\n"
@@ -658,9 +680,15 @@ static void send_response(int fd, int code, const char *status, const char *ctyp
     buf_append(&hdr,
                "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
                "Access-Control-Allow-Headers: Content-Type, X-Requested-With\r\n\r\n");
-    send_all(fd, hdr.data, hdr.len);
+    if (hdr.data) send_all(fd, hdr.data, hdr.len);
     if (body && body_len > 0) send_all(fd, body, body_len);
     buf_free(&hdr);
+}
+
+static void standalone_write_response(void *ud, int code, const char *status, const char *ctype,
+                                      const char *origin, const char *body, size_t body_len) {
+    int fd = *(int *)ud;
+    send_response(fd, code, status, ctype, origin, body, body_len);
 }
 
 static bool send_file_contents(int fd, const char *filepath, const char *ctype, const char *origin) {
@@ -702,9 +730,93 @@ static const char *guess_mime(const char *path) {
     if (strcasecmp(dot, ".txt") == 0)  return "text/plain; charset=utf-8";
     return "application/octet-stream";
 }
+#endif
+
+PtCore *pt_core_create(const char *db_path, const char *snap_dir, char *err, size_t err_cap) {
+    if (!db_path || !db_path[0]) {
+        if (err && err_cap) snprintf(err, err_cap, "empty database path");
+        return NULL;
+    }
+    PtCore *core = calloc(1, sizeof(*core));
+    if (!core) {
+        if (err && err_cap) snprintf(err, err_cap, "out of memory");
+        return NULL;
+    }
+    snprintf(core->db_path, sizeof(core->db_path), "%s", db_path);
+    snprintf(core->snap_dir, sizeof(core->snap_dir), "%s",
+             (snap_dir && snap_dir[0]) ? snap_dir : "/opt/poppytroppy/snapshots");
+
+    if (pthread_mutex_init(&core->db_mu, NULL) != 0) {
+        if (err && err_cap) snprintf(err, err_cap, "pthread_mutex_init failed");
+        free(core);
+        return NULL;
+    }
+    if (pthread_rwlock_init(&core->snap_rwlock, NULL) != 0) {
+        if (err && err_cap) snprintf(err, err_cap, "pthread_rwlock_init failed");
+        pthread_mutex_destroy(&core->db_mu);
+        free(core);
+        return NULL;
+    }
+    if (db_init(&core->db, core->db_path, err, err_cap) != 0) {
+        pthread_rwlock_destroy(&core->snap_rwlock);
+        pthread_mutex_destroy(&core->db_mu);
+        free(core);
+        return NULL;
+    }
+    snap_cache_load_locked(core);
+    return core;
+}
+
+int pt_core_reload(PtCore *core, char *err, size_t err_cap) {
+    if (!core) {
+        if (err && err_cap) snprintf(err, err_cap, "null state");
+        return -1;
+    }
+    SnapEntry new_avatar = { NULL, 0 };
+    SnapEntry new_redeem = { NULL, 0 };
+    SnapEntry new_npcs   = { NULL, 0 };
+
+    snap_load_one(core->snap_dir, &new_avatar, "get_avatar_parts.php", "{\"M\":{},\"F\":{}}");
+    snap_load_one(core->snap_dir, &new_redeem, "list_redeemable_items.php", "items_info={}");
+    snap_load_one(core->snap_dir, &new_npcs, "npcs.php", "[]");
+
+    pthread_rwlock_wrlock(&core->snap_rwlock);
+    SnapEntry old_avatar = core->snap_avatar_parts;
+    SnapEntry old_redeem = core->snap_redeemable;
+    SnapEntry old_npcs   = core->snap_npcs;
+
+    core->snap_avatar_parts = new_avatar;
+    core->snap_redeemable   = new_redeem;
+    core->snap_npcs         = new_npcs;
+    store_catalog_parse_locked(core, core->snap_redeemable.data, core->snap_redeemable.len);
+    pthread_rwlock_unlock(&core->snap_rwlock);
+
+    free(old_avatar.data);
+    free(old_redeem.data);
+    free(old_npcs.data);
+    return 0;
+}
+
+void pt_core_destroy(PtCore *core) {
+    if (!core) return;
+    pthread_rwlock_wrlock(&core->snap_rwlock);
+    snap_cache_free_locked(core);
+    pthread_rwlock_unlock(&core->snap_rwlock);
+
+    pthread_mutex_lock(&core->db_mu);
+    if (core->db) {
+        sqlite3_close(core->db);
+        core->db = NULL;
+    }
+    pthread_mutex_unlock(&core->db_mu);
+
+    pthread_rwlock_destroy(&core->snap_rwlock);
+    pthread_mutex_destroy(&core->db_mu);
+    free(core);
+}
 
 /* Build full login JSON payload expected by Poptropica.js check() */
-static void build_login_json(Buf *j, int64_t uid) {
+static void build_login_json(sqlite3 *db, Buf *j, int64_t uid) {
     sqlite3_stmt *st = NULL;
     char login[128] = "", fname[128] = "Poptropican", lname[128] = "Hero";
     char look[512] = "1,0xffe271,0x0,squint,1,1,1,1,1,1,1,1,1,1";
@@ -712,7 +824,7 @@ static void build_login_json(Buf *j, int64_t uid) {
     char last_island[64] = "Hub", last_room[64] = "Town";
     int age = 12, gender = 1, credits = 1000, lx = 1650, ly = 780;
 
-    if (sqlite3_prepare_v2(g_db,
+    if (sqlite3_prepare_v2(db,
             "SELECT login,fname,lname,age,gender,look,credits,memstatus,parent_email,"
             "last_island,last_room,last_x,last_y FROM users WHERE id=?1",
             -1, &st, NULL) == SQLITE_OK) {
@@ -751,7 +863,7 @@ static void build_login_json(Buf *j, int64_t uid) {
 
     /* Events array */
     buf_append(j, ",\"events\":[");
-    if (sqlite3_prepare_v2(g_db, "SELECT event_name FROM events WHERE user_id=?1", -1, &st, NULL) == SQLITE_OK) {
+    if (sqlite3_prepare_v2(db, "SELECT event_name FROM events WHERE user_id=?1", -1, &st, NULL) == SQLITE_OK) {
         sqlite3_bind_int64(st, 1, uid);
         bool first = true;
         while (sqlite3_step(st) == SQLITE_ROW) {
@@ -765,7 +877,7 @@ static void build_login_json(Buf *j, int64_t uid) {
 
     /* Items object */
     buf_append(j, ",\"items\":{");
-    if (sqlite3_prepare_v2(g_db, "SELECT item_id, status FROM items WHERE user_id=?1", -1, &st, NULL) == SQLITE_OK) {
+    if (sqlite3_prepare_v2(db, "SELECT item_id, status FROM items WHERE user_id=?1", -1, &st, NULL) == SQLITE_OK) {
         sqlite3_bind_int64(st, 1, uid);
         bool first = true;
         while (sqlite3_step(st) == SQLITE_ROW) {
@@ -779,9 +891,17 @@ static void build_login_json(Buf *j, int64_t uid) {
     buf_append(j, "}}");
 }
 
-static void handle_api(int fd, const char *path, const Params *ps, const char *origin) {
+static inline void emit_resp(const PtRespWriter *w, int code, const char *status, const char *ctype,
+                             const char *origin, const char *body, size_t body_len) {
+    if (w && w->write_fn) {
+        w->write_fn(w->ud, code, status, ctype, origin, body, body_len);
+    }
+}
+
+void pt_core_handle_api(PtCore *core, const char *path, const Params *ps,
+                        const char *origin, const PtRespWriter *writer) {
     /* Normalize leading slashes and optional /api or /pop/api prefix */
-    const char *ep = path;
+    const char *ep = path ? path : "/";
     if (strncmp(ep, "/pop/api/", 9) == 0) ep += 8;
     else if (strncmp(ep, "/api/", 5) == 0) ep += 4;
     while (*ep == '/') ep++;
@@ -791,34 +911,40 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
 
     /* Health check */
     if (strcmp(ep, "healthz") == 0) {
-        send_response(fd, 200, "OK", "application/json", origin, "{\"ok\":true}\n", 12);
+        emit_resp(writer, 200, "OK", "application/json", origin, "{\"ok\":true}\n", 12);
         buf_free(&out);
         return;
     }
 
     /* Telemetry / error logs */
     if (strcmp(ep, "brain/track.php") == 0 || strcmp(ep, "crash-record.php") == 0) {
-        send_response(fd, 200, "OK", "text/plain", origin, "ok", 2);
+        emit_resp(writer, 200, "OK", "text/plain", origin, "ok", 2);
         buf_free(&out);
         return;
     }
 
-    /* Snapshot-backed static catalog endpoints (served from startup memory cache) */
+    /* Snapshot-backed static catalog endpoints (served from memory cache under rwlock) */
     if (strcmp(ep, "get_avatar_parts.php") == 0) {
-        send_response(fd, 200, "OK", "application/json", origin,
-                      g_snap_avatar_parts.data, g_snap_avatar_parts.len);
+        pthread_rwlock_rdlock(&core->snap_rwlock);
+        emit_resp(writer, 200, "OK", "application/json", origin,
+                  core->snap_avatar_parts.data, core->snap_avatar_parts.len);
+        pthread_rwlock_unlock(&core->snap_rwlock);
         buf_free(&out);
         return;
     }
     if (strcmp(ep, "list_redeemable_items.php") == 0) {
-        send_response(fd, 200, "OK", "text/plain; charset=utf-8", origin,
-                      g_snap_redeemable.data, g_snap_redeemable.len);
+        pthread_rwlock_rdlock(&core->snap_rwlock);
+        emit_resp(writer, 200, "OK", "text/plain; charset=utf-8", origin,
+                  core->snap_redeemable.data, core->snap_redeemable.len);
+        pthread_rwlock_unlock(&core->snap_rwlock);
         buf_free(&out);
         return;
     }
     if (strcmp(ep, "npcs.php") == 0) {
-        send_response(fd, 200, "OK", "application/json", origin,
-                      g_snap_npcs.data, g_snap_npcs.len);
+        pthread_rwlock_rdlock(&core->snap_rwlock);
+        emit_resp(writer, 200, "OK", "application/json", origin,
+                  core->snap_npcs.data, core->snap_npcs.len);
+        pthread_rwlock_unlock(&core->snap_rwlock);
         buf_free(&out);
         return;
     }
@@ -849,52 +975,93 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         buf_append(&j, "]");
         buf_append_urlenc(&out, j.data);
         buf_free(&j);
-        send_response(fd, 200, "OK", "application/x-www-form-urlencoded", origin, out.data, out.len);
+        emit_resp(writer, 200, "OK", "application/x-www-form-urlencoded", origin, out.data, out.len);
         buf_free(&out);
         return;
     }
     if (strcmp(ep, "get_country_code.php") == 0) {
-        send_response(fd, 200, "OK", "text/plain", origin, "US", 2);
+        emit_resp(writer, 200, "OK", "text/plain", origin, "US", 2);
         buf_free(&out);
         return;
     }
     if (strcmp(ep, "time.php") == 0) {
         buf_appendf(&out, "%lld", (long long)time(NULL));
-        send_response(fd, 200, "OK", "text/plain", origin, out.data, out.len);
+        emit_resp(writer, 200, "OK", "text/plain", origin, out.data, out.len);
         buf_free(&out);
         return;
     }
     if (strcmp(ep, "get_campaigns_have_cap.php") == 0 ||
         strcmp(ep, "get_haxe_campaigns_have_xml.php") == 0) {
-        send_response(fd, 200, "OK", "text/plain", origin, "answer=ok&json=%5B%5D", 21);
+        emit_resp(writer, 200, "OK", "text/plain", origin, "answer=ok&json=%5B%5D", 21);
         buf_free(&out);
         return;
     }
     if (strcmp(ep, "get_campaign_list_game.php") == 0) {
         const char *resp = "answer=ok&on_main_json=[]&off_main_json=[]";
-        send_response(fd, 200, "OK", "text/plain", origin, resp, strlen(resp));
+        emit_resp(writer, 200, "OK", "text/plain", origin, resp, strlen(resp));
         buf_free(&out);
         return;
     }
     if (strcmp(ep, "grant-me-access.php") == 0) {
-        send_response(fd, 200, "OK", "text/plain", origin, "answer=ok", 9);
+        emit_resp(writer, 200, "OK", "text/plain", origin, "answer=ok", 9);
         buf_free(&out);
         return;
     }
     if (strcmp(ep, "interface/Features/getStatus") == 0) {
         const char *resp = "{\"answer\":\"ok\",\"feature_status\":\"on\",\"status\":true}";
-        send_response(fd, 200, "OK", "application/json", origin, resp, strlen(resp));
+        emit_resp(writer, 200, "OK", "application/json", origin, resp, strlen(resp));
         buf_free(&out);
         return;
     }
     if (strcmp(ep, "interface/PopPromos/getAutoLoginPromoInfo") == 0) {
-        send_response(fd, 200, "OK", "application/json", origin, "{\"answer\":\"ok\",\"promos\":[]}", 27);
+        emit_resp(writer, 200, "OK", "application/json", origin, "{\"answer\":\"ok\",\"promos\":[]}", 27);
+        buf_free(&out);
+        return;
+    }
+    if (strcmp(ep, "interface/PopUser/getIslandInfo") == 0) {
+        emit_resp(writer, 200, "OK", "application/json", origin, "{\"answer\":\"ok\",\"islands\":{}}", 28);
+        buf_free(&out);
+        return;
+    }
+    if (strcmp(ep, "interface/Decorations/list") == 0) {
+        emit_resp(writer, 200, "OK", "application/json", origin, "{\"answer\":\"ok\",\"items\":[]}", 26);
+        buf_free(&out);
+        return;
+    }
+    if (strcmp(ep, "interface/Decorations/getUsageByIsland") == 0) {
+        emit_resp(writer, 200, "OK", "application/json", origin, "{\"answer\":\"ok\",\"usage\":{}}", 26);
+        buf_free(&out);
+        return;
+    }
+    if (strcmp(ep, "friends/get_friends_list.php") == 0 ||
+        strcmp(ep, "friends/get_friends_list2.php") == 0 ||
+        strcmp(ep, "get_friend_requests.php") == 0 ||
+        strcmp(ep, "get_join_room_requests2.php") == 0) {
+        emit_resp(writer, 200, "OK", "application/x-www-form-urlencoded", origin,
+                  "answer=ok&json=%5B%5D", 21);
+        buf_free(&out);
+        return;
+    }
+    if (strcmp(ep, "get_embedInfo.php") == 0) {
+        emit_resp(writer, 200, "OK", "application/x-www-form-urlencoded", origin,
+                  "answer=ok&credits=1000", 22);
+        buf_free(&out);
+        return;
+    }
+    if (strcmp(ep, "store/password_recovery.php") == 0) {
+        emit_resp(writer, 200, "OK", "application/x-www-form-urlencoded", origin,
+                  "answer=ok&has_parent_email=0", 28);
+        buf_free(&out);
+        return;
+    }
+    if (strcmp(ep, "login.php") == 0 && strcmp(param_get(ps, "logout", "0"), "1") == 0) {
+        emit_resp(writer, 200, "OK", "application/x-www-form-urlencoded", origin, "answer=ok", 9);
         buf_free(&out);
         return;
     }
 
     /* All remaining endpoints touch SQLite */
-    pthread_mutex_lock(&g_db_mu);
+    pthread_mutex_lock(&core->db_mu);
 
     if (strcmp(ep, "reguser.php") == 0) {
         const char *login = param_get(ps, "login", "");
@@ -918,7 +1085,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             buf_append(&out, "answer=error&message=Field+too+long");
         } else {
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db,
+            if (sqlite3_prepare_v2(core->db,
                     "INSERT INTO users (login,pass_hash,fname,lname,age,gender,look) "
                     "VALUES (?1,?2,?3,?4,?5,?6,?7)",
                     -1, &st, NULL) == SQLITE_OK) {
@@ -932,10 +1099,10 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
                 int rc = sqlite3_step(st);
                 sqlite3_finalize(st);
                 if (rc == SQLITE_DONE) {
-                    int64_t uid = sqlite3_last_insert_rowid(g_db);
-                    db_ledger_record(uid, 1000, 1000, "welcome_bonus", "");
+                    int64_t uid = sqlite3_last_insert_rowid(core->db);
+                    db_ledger_record(core->db, uid, 1000, 1000, "welcome_bonus", "");
                     Buf j; buf_init(&j);
-                    build_login_json(&j, uid);
+                    build_login_json(core->db, &j, uid);
                     buf_appendf(&out, "answer=ok&dbid=%lld&login=", (long long)uid);
                     buf_append_urlenc(&out, login);
                     buf_append(&out, "&pass_hash="); buf_append_urlenc(&out, pass_hash);
@@ -949,16 +1116,16 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
                 buf_append(&out, "answer=error&message=Database+error");
             }
         }
-        pthread_mutex_unlock(&g_db_mu);
-        send_response(fd, 200, "OK", "application/x-www-form-urlencoded", origin, out.data, out.len);
+        pthread_mutex_unlock(&core->db_mu);
+        emit_resp(writer, 200, "OK", "application/x-www-form-urlencoded", origin, out.data, out.len);
         buf_free(&out);
         return;
     }
 
     if (strcmp(ep, "login.php") == 0) {
         if (strcmp(param_get(ps, "logout", "0"), "1") == 0) {
-            pthread_mutex_unlock(&g_db_mu);
-            send_response(fd, 200, "OK", "application/x-www-form-urlencoded", origin, "answer=ok", 9);
+            pthread_mutex_unlock(&core->db_mu);
+            emit_resp(writer, 200, "OK", "application/x-www-form-urlencoded", origin, "answer=ok", 9);
             buf_free(&out);
             return;
         }
@@ -968,7 +1135,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         int64_t uid = -1;
         char stored_hash[129] = "";
         if (is_valid_login(login) &&
-            sqlite3_prepare_v2(g_db, "SELECT id, pass_hash FROM users WHERE login=?1", -1, &st, NULL) == SQLITE_OK) {
+            sqlite3_prepare_v2(core->db, "SELECT id, pass_hash FROM users WHERE login=?1", -1, &st, NULL) == SQLITE_OK) {
             sqlite3_bind_text(st, 1, login, -1, SQLITE_TRANSIENT);
             if (sqlite3_step(st) == SQLITE_ROW) {
                 uid = sqlite3_column_int64(st, 0);
@@ -983,18 +1150,18 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             buf_append(&out, "answer=wrongpass&message=Incorrect+password.");
         } else {
             Buf j; buf_init(&j);
-            build_login_json(&j, uid);
+            build_login_json(core->db, &j, uid);
             buf_appendf(&out, "answer=ok&dbid=%lld&json=", (long long)uid);
             buf_append_urlenc(&out, j.data);
             buf_free(&j);
         }
-        pthread_mutex_unlock(&g_db_mu);
-        send_response(fd, 200, "OK", "application/x-www-form-urlencoded", origin, out.data, out.len);
+        pthread_mutex_unlock(&core->db_mu);
+        emit_resp(writer, 200, "OK", "application/x-www-form-urlencoded", origin, out.data, out.len);
         buf_free(&out);
         return;
     }
 
-    int64_t uid = db_auth_user(ps);
+    int64_t uid = db_auth_user(core->db, ps);
     int http_code = 200;
     const char *http_status = "OK";
 
@@ -1006,7 +1173,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             int credits = 1000;
             char memstatus[64] = "active-renew";
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db, "SELECT credits, memstatus FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "SELECT credits, memstatus FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
                 if (sqlite3_step(st) == SQLITE_ROW) {
                     credits = sqlite3_column_int(st, 0);
@@ -1021,7 +1188,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         char memstatus[64] = "active-renew";
         if (uid > 0) {
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db, "SELECT memstatus FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "SELECT memstatus FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
                 if (sqlite3_step(st) == SQLITE_ROW) {
                     const char *ms = (const char *)sqlite3_column_text(st, 0);
@@ -1033,8 +1200,8 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         buf_appendf(&out, "answer=ok&status=%s&memstatus=%s&memdate=2099-12-31", memstatus, memstatus);
     } else if (strcmp(ep, "wallet/balance") == 0) {
         if (uid <= 0) {
-            pthread_mutex_unlock(&g_db_mu);
-            send_response(fd, 401, "Unauthorized", "application/json", origin,
+            pthread_mutex_unlock(&core->db_mu);
+            emit_resp(writer, 401, "Unauthorized", "application/json", origin,
                           "{\"answer\":\"wrongpass\",\"message\":\"Unauthorized\"}", 47);
             buf_free(&out);
             return;
@@ -1042,7 +1209,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         int64_t credits = 0;
         char memstatus[64] = "active-renew";
         sqlite3_stmt *st = NULL;
-        if (sqlite3_prepare_v2(g_db, "SELECT credits, memstatus FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
+        if (sqlite3_prepare_v2(core->db, "SELECT credits, memstatus FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
             sqlite3_bind_int64(st, 1, uid);
             if (sqlite3_step(st) == SQLITE_ROW) {
                 credits = sqlite3_column_int64(st, 0);
@@ -1054,7 +1221,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         buf_appendf(&out, "{\"answer\":\"ok\",\"credits\":%lld,\"memstatus\":", (long long)credits);
         buf_append_json_str(&out, memstatus);
         buf_append(&out, ",\"ledger\":[");
-        if (sqlite3_prepare_v2(g_db,
+        if (sqlite3_prepare_v2(core->db,
                 "SELECT id, delta, balance_after, reason, item_id, created_at "
                 "FROM wallet_ledger WHERE user_id=?1 ORDER BY id DESC LIMIT 20",
                 -1, &st, NULL) == SQLITE_OK) {
@@ -1075,14 +1242,14 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             sqlite3_finalize(st);
         }
         buf_append(&out, "]}");
-        pthread_mutex_unlock(&g_db_mu);
-        send_response(fd, 200, "OK", "application/json", origin, out.data, out.len);
+        pthread_mutex_unlock(&core->db_mu);
+        emit_resp(writer, 200, "OK", "application/json", origin, out.data, out.len);
         buf_free(&out);
         return;
     } else if (strcmp(ep, "wallet/daily") == 0) {
         if (uid <= 0) {
-            pthread_mutex_unlock(&g_db_mu);
-            send_response(fd, 401, "Unauthorized", "application/json", origin,
+            pthread_mutex_unlock(&core->db_mu);
+            emit_resp(writer, 401, "Unauthorized", "application/json", origin,
                           "{\"answer\":\"wrongpass\",\"message\":\"Unauthorized\"}", 47);
             buf_free(&out);
             return;
@@ -1092,14 +1259,15 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         int64_t last_ts = 0;
         int64_t cur_credits = 0;
         sqlite3_stmt *st = NULL;
-        if (sqlite3_prepare_v2(g_db,
+        bool in_tx = (sqlite3_exec(core->db, "BEGIN IMMEDIATE;", NULL, NULL, NULL) == SQLITE_OK);
+        if (sqlite3_prepare_v2(core->db,
                 "SELECT COALESCE(MAX(created_at), 0) FROM wallet_ledger WHERE user_id=?1 AND reason='daily_bonus'",
                 -1, &st, NULL) == SQLITE_OK) {
             sqlite3_bind_int64(st, 1, uid);
             if (sqlite3_step(st) == SQLITE_ROW) last_ts = sqlite3_column_int64(st, 0);
             sqlite3_finalize(st);
         }
-        if (sqlite3_prepare_v2(g_db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
+        if (sqlite3_prepare_v2(core->db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
             sqlite3_bind_int64(st, 1, uid);
             if (sqlite3_step(st) == SQLITE_ROW) cur_credits = sqlite3_column_int64(st, 0);
             sqlite3_finalize(st);
@@ -1107,7 +1275,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         int64_t granted = 0;
         if (last_ts == 0 || now - last_ts >= cooldown) {
             int64_t old_credits = cur_credits;
-            if (sqlite3_prepare_v2(g_db,
+            if (sqlite3_prepare_v2(core->db,
                     "UPDATE users SET credits = MIN(credits + ?1, ?2) WHERE id=?3",
                     -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int(st, 1, DAILY_BONUS_CREDITS);
@@ -1116,33 +1284,34 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
                 sqlite3_step(st);
                 sqlite3_finalize(st);
             }
-            if (sqlite3_prepare_v2(g_db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
                 if (sqlite3_step(st) == SQLITE_ROW) cur_credits = sqlite3_column_int64(st, 0);
                 sqlite3_finalize(st);
             }
             granted = cur_credits - old_credits;
-            db_ledger_record(uid, granted, cur_credits, "daily_bonus", "");
+            db_ledger_record(core->db, uid, granted, cur_credits, "daily_bonus", "");
         }
+        if (in_tx) sqlite3_exec(core->db, "COMMIT;", NULL, NULL, NULL);
         buf_appendf(&out, "{\"answer\":\"ok\",\"granted\":%lld,\"credits\":%lld}",
                     (long long)granted, (long long)cur_credits);
-        pthread_mutex_unlock(&g_db_mu);
-        send_response(fd, 200, "OK", "application/json", origin, out.data, out.len);
+        pthread_mutex_unlock(&core->db_mu);
+        emit_resp(writer, 200, "OK", "application/json", origin, out.data, out.len);
         buf_free(&out);
         return;
     } else if (strcmp(ep, "wallet/grant") == 0) {
         const char *env_tok = getenv("POPPYTROPPY_ADMIN_TOKEN");
         const char *req_tok = param_get(ps, "admin_token", "");
         if (!env_tok || !env_tok[0]) {
-            pthread_mutex_unlock(&g_db_mu);
-            send_response(fd, 403, "Forbidden", "application/json", origin,
+            pthread_mutex_unlock(&core->db_mu);
+            emit_resp(writer, 403, "Forbidden", "application/json", origin,
                           "{\"answer\":\"error\",\"message\":\"Admin grants disabled\"}", 51);
             buf_free(&out);
             return;
         }
         if (!req_tok[0] || !consttime_eq(env_tok, req_tok)) {
-            pthread_mutex_unlock(&g_db_mu);
-            send_response(fd, 401, "Unauthorized", "application/json", origin,
+            pthread_mutex_unlock(&core->db_mu);
+            emit_resp(writer, 401, "Unauthorized", "application/json", origin,
                           "{\"answer\":\"wrongpass\",\"message\":\"Invalid admin token\"}", 54);
             buf_free(&out);
             return;
@@ -1152,30 +1321,30 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         const char *new_mem = param_get(ps, "memstatus", "");
         int64_t amount = 0;
         if (!is_valid_login(target_login)) {
-            pthread_mutex_unlock(&g_db_mu);
-            send_response(fd, 400, "Bad Request", "application/json", origin,
+            pthread_mutex_unlock(&core->db_mu);
+            emit_resp(writer, 400, "Bad Request", "application/json", origin,
                           "{\"answer\":\"error\",\"message\":\"Invalid target_login\"}", 50);
             buf_free(&out);
             return;
         }
         if (amount_s[0]) {
             if (!parse_i64_strict(amount_s, &amount) || amount < 1 || amount > MAX_ADMIN_GRANT) {
-                pthread_mutex_unlock(&g_db_mu);
-                send_response(fd, 400, "Bad Request", "application/json", origin,
+                pthread_mutex_unlock(&core->db_mu);
+                emit_resp(writer, 400, "Bad Request", "application/json", origin,
                               "{\"answer\":\"error\",\"message\":\"Invalid amount\"}", 44);
                 buf_free(&out);
                 return;
             }
         } else if (!new_mem[0]) {
-            pthread_mutex_unlock(&g_db_mu);
-            send_response(fd, 400, "Bad Request", "application/json", origin,
+            pthread_mutex_unlock(&core->db_mu);
+            emit_resp(writer, 400, "Bad Request", "application/json", origin,
                           "{\"answer\":\"error\",\"message\":\"Amount or memstatus required\"}", 58);
             buf_free(&out);
             return;
         }
         if (new_mem[0] && !is_valid_memstatus(new_mem)) {
-            pthread_mutex_unlock(&g_db_mu);
-            send_response(fd, 400, "Bad Request", "application/json", origin,
+            pthread_mutex_unlock(&core->db_mu);
+            emit_resp(writer, 400, "Bad Request", "application/json", origin,
                           "{\"answer\":\"error\",\"message\":\"Invalid memstatus\"}", 47);
             buf_free(&out);
             return;
@@ -1184,7 +1353,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         int64_t cur_credits = 0;
         char cur_mem[64] = "active-renew";
         sqlite3_stmt *st = NULL;
-        if (sqlite3_prepare_v2(g_db, "SELECT id, credits, memstatus FROM users WHERE login=?1", -1, &st, NULL) == SQLITE_OK) {
+        if (sqlite3_prepare_v2(core->db, "SELECT id, credits, memstatus FROM users WHERE login=?1", -1, &st, NULL) == SQLITE_OK) {
             sqlite3_bind_text(st, 1, target_login, -1, SQLITE_TRANSIENT);
             if (sqlite3_step(st) == SQLITE_ROW) {
                 target_uid = sqlite3_column_int64(st, 0);
@@ -1195,8 +1364,8 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             sqlite3_finalize(st);
         }
         if (target_uid <= 0) {
-            pthread_mutex_unlock(&g_db_mu);
-            send_response(fd, 404, "Not Found", "application/json", origin,
+            pthread_mutex_unlock(&core->db_mu);
+            emit_resp(writer, 404, "Not Found", "application/json", origin,
                           "{\"answer\":\"nologin\",\"message\":\"Target user not found\"}", 53);
             buf_free(&out);
             return;
@@ -1204,7 +1373,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         int64_t granted = 0;
         if (amount > 0) {
             int64_t old_credits = cur_credits;
-            if (sqlite3_prepare_v2(g_db,
+            if (sqlite3_prepare_v2(core->db,
                     "UPDATE users SET credits = MIN(credits + ?1, ?2) WHERE id=?3",
                     -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, amount);
@@ -1213,16 +1382,16 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
                 sqlite3_step(st);
                 sqlite3_finalize(st);
             }
-            if (sqlite3_prepare_v2(g_db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, target_uid);
                 if (sqlite3_step(st) == SQLITE_ROW) cur_credits = sqlite3_column_int64(st, 0);
                 sqlite3_finalize(st);
             }
             granted = cur_credits - old_credits;
-            db_ledger_record(target_uid, granted, cur_credits, "admin_grant", "");
+            db_ledger_record(core->db, target_uid, granted, cur_credits, "admin_grant", "");
         }
         if (new_mem[0]) {
-            if (sqlite3_prepare_v2(g_db, "UPDATE users SET memstatus=?1 WHERE id=?2", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "UPDATE users SET memstatus=?1 WHERE id=?2", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_text(st, 1, new_mem, -1, SQLITE_TRANSIENT);
                 sqlite3_bind_int64(st, 2, target_uid);
                 sqlite3_step(st);
@@ -1236,8 +1405,8 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
                     (long long)granted, (long long)cur_credits);
         buf_append_json_str(&out, cur_mem);
         buf_append(&out, "}");
-        pthread_mutex_unlock(&g_db_mu);
-        send_response(fd, 200, "OK", "application/json", origin, out.data, out.len);
+        pthread_mutex_unlock(&core->db_mu);
+        emit_resp(writer, 200, "OK", "application/json", origin, out.data, out.len);
         buf_free(&out);
         return;
     } else if (strcmp(ep, "save_event.php") == 0) {
@@ -1250,7 +1419,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             buf_append(&out, "answer=error&message=Invalid+event_name");
         } else {
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db, "INSERT OR IGNORE INTO events (user_id, event_name) VALUES (?1,?2)", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "INSERT OR IGNORE INTO events (user_id, event_name) VALUES (?1,?2)", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
                 sqlite3_bind_text(st, 2, ev, -1, SQLITE_TRANSIENT);
                 sqlite3_step(st);
@@ -1264,9 +1433,10 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             buf_append(&out, "answer=wrongpass&message=Unauthorized");
         } else {
             for (int i = 0; i < ps->count; i++) {
-                if (ps->items[i].key && strncmp(ps->items[i].key, "events", 6) == 0 && ps->items[i].val[0]) {
+                if (ps->items[i].key && strncmp(ps->items[i].key, "events", 6) == 0 &&
+                    ps->items[i].val && ps->items[i].val[0]) {
                     sqlite3_stmt *st = NULL;
-                    if (sqlite3_prepare_v2(g_db, "DELETE FROM events WHERE user_id=?1 AND event_name=?2", -1, &st, NULL) == SQLITE_OK) {
+                    if (sqlite3_prepare_v2(core->db, "DELETE FROM events WHERE user_id=?1 AND event_name=?2", -1, &st, NULL) == SQLITE_OK) {
                         sqlite3_bind_int64(st, 1, uid);
                         sqlite3_bind_text(st, 2, ps->items[i].val, -1, SQLITE_TRANSIENT);
                         sqlite3_step(st);
@@ -1287,13 +1457,13 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         } else {
             int credits = 1000;
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db, "INSERT OR REPLACE INTO items (user_id, item_id, status) VALUES (?1,?2,1)", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "INSERT OR REPLACE INTO items (user_id, item_id, status) VALUES (?1,?2,1)", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
                 sqlite3_bind_text(st, 2, iid, -1, SQLITE_TRANSIENT);
                 sqlite3_step(st);
                 sqlite3_finalize(st);
             }
-            if (sqlite3_prepare_v2(g_db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
                 if (sqlite3_step(st) == SQLITE_ROW) credits = sqlite3_column_int(st, 0);
                 sqlite3_finalize(st);
@@ -1307,13 +1477,16 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         if (!cost_s) cost_s = param_get(ps, "credits", NULL);
         int64_t cost = 0;
         bool cost_ok = true;
+        int catalog_price = -1;
+        if (is_valid_item_id(iid)) {
+            pthread_rwlock_rdlock(&core->snap_rwlock);
+            catalog_price = store_lookup_price_locked(core, iid);
+            pthread_rwlock_unlock(&core->snap_rwlock);
+        }
         if (cost_s && cost_s[0]) {
             cost_ok = parse_i64_strict(cost_s, &cost);
-        } else if (is_valid_item_id(iid)) {
-            int catalog_price = store_lookup_price(iid);
-            if (catalog_price > 0) {
-                cost = catalog_price;
-            }
+        } else if (catalog_price > 0) {
+            cost = catalog_price;
         }
         if (uid <= 0) {
             http_code = 401; http_status = "Unauthorized";
@@ -1325,26 +1498,32 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             http_code = 400; http_status = "Bad Request";
             buf_append(&out, "answer=error&message=Invalid+cost");
         } else {
+            /* Enforce server-side store catalog price so clients cannot underpay for catalog items. */
+            if (catalog_price > 0 && cost < catalog_price) {
+                cost = catalog_price;
+            }
             int64_t cur_credits = 0;
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
+            bool in_tx = (sqlite3_exec(core->db, "BEGIN IMMEDIATE;", NULL, NULL, NULL) == SQLITE_OK);
+            if (sqlite3_prepare_v2(core->db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
                 if (sqlite3_step(st) == SQLITE_ROW) cur_credits = sqlite3_column_int64(st, 0);
                 sqlite3_finalize(st);
             }
             if (cur_credits < 0 || cost > cur_credits) {
+                if (in_tx) sqlite3_exec(core->db, "ROLLBACK;", NULL, NULL, NULL);
                 http_code = 400; http_status = "Bad Request";
                 buf_appendf(&out, "answer=nocredits&message=Insufficient+credits&credits=%lld", (long long)(cur_credits > 0 ? cur_credits : 0));
             } else {
                 bool deducted = true;
                 if (cost > 0) {
                     deducted = false;
-                    if (sqlite3_prepare_v2(g_db,
+                    if (sqlite3_prepare_v2(core->db,
                             "UPDATE users SET credits = credits - ?1 WHERE id=?2 AND credits >= ?1",
                             -1, &st, NULL) == SQLITE_OK) {
                         sqlite3_bind_int64(st, 1, cost);
                         sqlite3_bind_int64(st, 2, uid);
-                        if (sqlite3_step(st) == SQLITE_DONE && sqlite3_changes(g_db) == 1) {
+                        if (sqlite3_step(st) == SQLITE_DONE && sqlite3_changes(core->db) == 1) {
                             deducted = true;
                             cur_credits -= cost;
                         }
@@ -1352,16 +1531,18 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
                     }
                 }
                 if (!deducted) {
+                    if (in_tx) sqlite3_exec(core->db, "ROLLBACK;", NULL, NULL, NULL);
                     http_code = 400; http_status = "Bad Request";
                     buf_appendf(&out, "answer=nocredits&message=Insufficient+credits&credits=%lld", (long long)cur_credits);
                 } else {
-                    if (sqlite3_prepare_v2(g_db, "INSERT OR REPLACE INTO items (user_id, item_id, status) VALUES (?1,?2,1)", -1, &st, NULL) == SQLITE_OK) {
+                    if (sqlite3_prepare_v2(core->db, "INSERT OR REPLACE INTO items (user_id, item_id, status) VALUES (?1,?2,1)", -1, &st, NULL) == SQLITE_OK) {
                         sqlite3_bind_int64(st, 1, uid);
                         sqlite3_bind_text(st, 2, iid, -1, SQLITE_TRANSIENT);
                         sqlite3_step(st);
                         sqlite3_finalize(st);
                     }
-                    db_ledger_record(uid, -cost, cur_credits, "store_purchase", iid);
+                    db_ledger_record(core->db, uid, -cost, cur_credits, "store_purchase", iid);
+                    if (in_tx) sqlite3_exec(core->db, "COMMIT;", NULL, NULL, NULL);
                     buf_appendf(&out, "answer=ok&credits=%lld", (long long)cur_credits);
                 }
             }
@@ -1376,7 +1557,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             buf_append(&out, "answer=error&message=Invalid+item_id");
         } else {
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db, "DELETE FROM items WHERE user_id=?1 AND item_id=?2", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "DELETE FROM items WHERE user_id=?1 AND item_id=?2", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
                 sqlite3_bind_text(st, 2, iid, -1, SQLITE_TRANSIENT);
                 sqlite3_step(st);
@@ -1392,7 +1573,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             Buf j; buf_init(&j);
             buf_append(&j, "{");
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db, "SELECT item_id, status FROM items WHERE user_id=?1", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "SELECT item_id, status FROM items WHERE user_id=?1", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
                 bool first = true;
                 while (sqlite3_step(st) == SQLITE_ROW) {
@@ -1418,7 +1599,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             buf_append(&out, "answer=error&message=Invalid+look");
         } else {
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db, "UPDATE users SET look=?1 WHERE id=?2", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "UPDATE users SET look=?1 WHERE id=?2", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_text(st, 1, look, -1, SQLITE_TRANSIENT);
                 sqlite3_bind_int64(st, 2, uid);
                 sqlite3_step(st);
@@ -1434,7 +1615,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         } else {
             sqlite3_stmt *st = NULL;
             if (strcmp(action, "delete") == 0) {
-                if (sqlite3_prepare_v2(g_db, "DELETE FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
+                if (sqlite3_prepare_v2(core->db, "DELETE FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
                     sqlite3_bind_int64(st, 1, uid);
                     sqlite3_step(st);
                     sqlite3_finalize(st);
@@ -1443,7 +1624,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
                 const char *fn = param_get(ps, "fname", "");
                 const char *ln = param_get(ps, "lname", "");
                 if ((fn[0] || ln[0]) && strlen(fn) <= 64 && strlen(ln) <= 64) {
-                    if (sqlite3_prepare_v2(g_db, "UPDATE users SET fname=?1, lname=?2 WHERE id=?3", -1, &st, NULL) == SQLITE_OK) {
+                    if (sqlite3_prepare_v2(core->db, "UPDATE users SET fname=?1, lname=?2 WHERE id=?3", -1, &st, NULL) == SQLITE_OK) {
                         sqlite3_bind_text(st, 1, fn, -1, SQLITE_TRANSIENT);
                         sqlite3_bind_text(st, 2, ln, -1, SQLITE_TRANSIENT);
                         sqlite3_bind_int64(st, 3, uid);
@@ -1464,7 +1645,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             buf_append(&out, "answer=error&message=Invalid+pass_hash_new");
         } else {
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db, "UPDATE users SET pass_hash=?1 WHERE id=?2", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "UPDATE users SET pass_hash=?1 WHERE id=?2", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_text(st, 1, nh, -1, SQLITE_TRANSIENT);
                 sqlite3_bind_int64(st, 2, uid);
                 sqlite3_step(st);
@@ -1482,7 +1663,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             buf_append(&out, "answer=wrongpass&message=Unauthorized");
         } else {
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db,
+            if (sqlite3_prepare_v2(core->db,
                     "INSERT OR REPLACE INTO scenes (user_id,island,room,x,y,updated_at) "
                     "VALUES (?1,?2,?3,?4,?5,strftime('%s','now'))",
                     -1, &st, NULL) == SQLITE_OK) {
@@ -1494,7 +1675,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
                 sqlite3_step(st);
                 sqlite3_finalize(st);
             }
-            if (sqlite3_prepare_v2(g_db,
+            if (sqlite3_prepare_v2(core->db,
                     "UPDATE users SET last_island=?1, last_room=?2, last_x=?3, last_y=?4 WHERE id=?5",
                     -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_text(st, 1, isl, -1, SQLITE_TRANSIENT);
@@ -1523,7 +1704,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
                         if (n >= sizeof(iname)) n = sizeof(iname) - 1;
                         memcpy(iname, start, n);
                         iname[n] = '\0';
-                        int64_t ts = atoll(ps->items[i].val);
+                        int64_t ts = ps->items[i].val ? atoll(ps->items[i].val) : 0;
                         if (ts <= 0) ts = (int64_t)time(NULL);
                         sqlite3_stmt *st = NULL;
                         const char *sql = is_fin
@@ -1531,7 +1712,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
                               "ON CONFLICT(user_id,island) DO UPDATE SET finished_at=excluded.finished_at"
                             : "INSERT INTO islands (user_id,island,started_at) VALUES (?1,?2,?3) "
                               "ON CONFLICT(user_id,island) DO UPDATE SET started_at=excluded.started_at";
-                        if (sqlite3_prepare_v2(g_db, sql, -1, &st, NULL) == SQLITE_OK) {
+                        if (sqlite3_prepare_v2(core->db, sql, -1, &st, NULL) == SQLITE_OK) {
                             sqlite3_bind_int64(st, 1, uid);
                             sqlite3_bind_text(st, 2, iname, -1, SQLITE_TRANSIENT);
                             sqlite3_bind_int64(st, 3, ts);
@@ -1555,7 +1736,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             char pat[128];
             snprintf(pat, sizeof(pat), "%s_%%", isl);
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db, "DELETE FROM events WHERE user_id=?1 AND event_name LIKE ?2", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "DELETE FROM events WHERE user_id=?1 AND event_name LIKE ?2", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
                 sqlite3_bind_text(st, 2, pat, -1, SQLITE_TRANSIENT);
                 sqlite3_step(st);
@@ -1574,7 +1755,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             buf_append(&out, "answer=error&message=Invalid+field");
         } else {
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db, "INSERT OR REPLACE INTO user_fields (user_id,field,val) VALUES (?1,?2,?3)", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "INSERT OR REPLACE INTO user_fields (user_id,field,val) VALUES (?1,?2,?3)", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
                 sqlite3_bind_text(st, 2, field, -1, SQLITE_TRANSIENT);
                 sqlite3_bind_text(st, 3, val, -1, SQLITE_TRANSIENT);
@@ -1585,15 +1766,15 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         }
     } else if (strcmp(ep, "interface/PopUserField/getFields") == 0) {
         if (uid <= 0) {
-            pthread_mutex_unlock(&g_db_mu);
-            send_response(fd, 401, "Unauthorized", "application/json", origin,
+            pthread_mutex_unlock(&core->db_mu);
+            emit_resp(writer, 401, "Unauthorized", "application/json", origin,
                           "{\"answer\":\"wrongpass\",\"message\":\"Unauthorized\"}", 47);
             buf_free(&out);
             return;
         }
         buf_append(&out, "{\"answer\":\"ok\",\"fields\":{");
         sqlite3_stmt *st = NULL;
-        if (sqlite3_prepare_v2(g_db, "SELECT field, val FROM user_fields WHERE user_id=?1", -1, &st, NULL) == SQLITE_OK) {
+        if (sqlite3_prepare_v2(core->db, "SELECT field, val FROM user_fields WHERE user_id=?1", -1, &st, NULL) == SQLITE_OK) {
             sqlite3_bind_int64(st, 1, uid);
             bool first = true;
             while (sqlite3_step(st) == SQLITE_ROW) {
@@ -1606,27 +1787,21 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             sqlite3_finalize(st);
         }
         buf_append(&out, "}}");
-        pthread_mutex_unlock(&g_db_mu);
-        send_response(fd, 200, "OK", "application/json", origin, out.data, out.len);
-        buf_free(&out);
-        return;
-    } else if (strcmp(ep, "interface/PopUser/getIslandInfo") == 0) {
-        buf_append(&out, "{\"answer\":\"ok\",\"islands\":{}}");
-        pthread_mutex_unlock(&g_db_mu);
-        send_response(fd, 200, "OK", "application/json", origin, out.data, out.len);
+        pthread_mutex_unlock(&core->db_mu);
+        emit_resp(writer, 200, "OK", "application/json", origin, out.data, out.len);
         buf_free(&out);
         return;
     } else if (strcmp(ep, "interface/PopScene/getLastVisitedScenes") == 0) {
         if (uid <= 0) {
-            pthread_mutex_unlock(&g_db_mu);
-            send_response(fd, 401, "Unauthorized", "application/json", origin,
+            pthread_mutex_unlock(&core->db_mu);
+            emit_resp(writer, 401, "Unauthorized", "application/json", origin,
                           "{\"answer\":\"wrongpass\",\"message\":\"Unauthorized\"}", 47);
             buf_free(&out);
             return;
         }
         buf_append(&out, "{\"answer\":\"ok\",\"scenes\":{");
         sqlite3_stmt *st = NULL;
-        if (sqlite3_prepare_v2(g_db, "SELECT island,room,x,y FROM scenes WHERE user_id=?1", -1, &st, NULL) == SQLITE_OK) {
+        if (sqlite3_prepare_v2(core->db, "SELECT island,room,x,y FROM scenes WHERE user_id=?1", -1, &st, NULL) == SQLITE_OK) {
             sqlite3_bind_int64(st, 1, uid);
             bool first = true;
             while (sqlite3_step(st) == SQLITE_ROW) {
@@ -1640,8 +1815,8 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             sqlite3_finalize(st);
         }
         buf_append(&out, "}}");
-        pthread_mutex_unlock(&g_db_mu);
-        send_response(fd, 200, "OK", "application/json", origin, out.data, out.len);
+        pthread_mutex_unlock(&core->db_mu);
+        emit_resp(writer, 200, "OK", "application/json", origin, out.data, out.len);
         buf_free(&out);
         return;
     } else if (strcmp(ep, "lookCloset/save_user_look.php") == 0) {
@@ -1656,11 +1831,11 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             buf_append(&out, "answer=error&message=Invalid+look");
         } else {
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db, "INSERT INTO closet_looks (user_id,look,look_type) VALUES (?1,?2,?3)", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "INSERT INTO closet_looks (user_id,look,look_type) VALUES (?1,?2,?3)", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
                 sqlite3_bind_text(st, 2, look, -1, SQLITE_TRANSIENT);
                 sqlite3_bind_int(st, 3, lt);
-                if (sqlite3_step(st) == SQLITE_DONE) lid = sqlite3_last_insert_rowid(g_db);
+                if (sqlite3_step(st) == SQLITE_DONE) lid = sqlite3_last_insert_rowid(core->db);
                 sqlite3_finalize(st);
             }
             buf_appendf(&out, "answer=ok&look_item_id=%lld", (long long)lid);
@@ -1673,7 +1848,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         } else {
             if (lid > 0) {
                 sqlite3_stmt *st = NULL;
-                if (sqlite3_prepare_v2(g_db, "DELETE FROM closet_looks WHERE id=?1 AND user_id=?2", -1, &st, NULL) == SQLITE_OK) {
+                if (sqlite3_prepare_v2(core->db, "DELETE FROM closet_looks WHERE id=?1 AND user_id=?2", -1, &st, NULL) == SQLITE_OK) {
                     sqlite3_bind_int64(st, 1, lid);
                     sqlite3_bind_int64(st, 2, uid);
                     sqlite3_step(st);
@@ -1690,7 +1865,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             Buf j; buf_init(&j);
             buf_append(&j, "[");
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db, "SELECT id, look, look_type FROM closet_looks WHERE user_id=?1 ORDER BY id DESC LIMIT 30", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "SELECT id, look, look_type FROM closet_looks WHERE user_id=?1 ORDER BY id DESC LIMIT 30", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
                 bool first = true;
                 while (sqlite3_step(st) == SQLITE_ROW) {
@@ -1711,15 +1886,15 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         const char *sid = param_get(ps, "scene_id", "");
         const char *stk = param_get(ps, "stickers", "[]");
         if (uid <= 0) {
-            pthread_mutex_unlock(&g_db_mu);
-            send_response(fd, 401, "Unauthorized", "application/json", origin,
+            pthread_mutex_unlock(&core->db_mu);
+            emit_resp(writer, 401, "Unauthorized", "application/json", origin,
                           "{\"answer\":\"wrongpass\",\"message\":\"Unauthorized\"}", 47);
             buf_free(&out);
             return;
         }
         if (sid[0] && strlen(sid) <= 128 && strlen(stk) <= 65536) {
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db, "INSERT OR REPLACE INTO decorations (user_id,scene_id,stickers) VALUES (?1,?2,?3)", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "INSERT OR REPLACE INTO decorations (user_id,scene_id,stickers) VALUES (?1,?2,?3)", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
                 sqlite3_bind_text(st, 2, sid, -1, SQLITE_TRANSIENT);
                 sqlite3_bind_text(st, 3, stk, -1, SQLITE_TRANSIENT);
@@ -1727,15 +1902,15 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
                 sqlite3_finalize(st);
             }
         }
-        pthread_mutex_unlock(&g_db_mu);
-        send_response(fd, 200, "OK", "application/json", origin, "{\"answer\":\"ok\"}", 15);
+        pthread_mutex_unlock(&core->db_mu);
+        emit_resp(writer, 200, "OK", "application/json", origin, "{\"answer\":\"ok\"}", 15);
         buf_free(&out);
         return;
     } else if (strcmp(ep, "interface/Decorations/get") == 0) {
         const char *sid = param_get(ps, "scene_id", "");
         if (uid <= 0) {
-            pthread_mutex_unlock(&g_db_mu);
-            send_response(fd, 401, "Unauthorized", "application/json", origin,
+            pthread_mutex_unlock(&core->db_mu);
+            emit_resp(writer, 401, "Unauthorized", "application/json", origin,
                           "{\"answer\":\"wrongpass\",\"message\":\"Unauthorized\"}", 47);
             buf_free(&out);
             return;
@@ -1744,11 +1919,14 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         buf_append(&stk, "[]");
         if (sid[0]) {
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db, "SELECT stickers FROM decorations WHERE user_id=?1 AND scene_id=?2", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "SELECT stickers FROM decorations WHERE user_id=?1 AND scene_id=?2", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
                 sqlite3_bind_text(st, 2, sid, -1, SQLITE_TRANSIENT);
                 if (sqlite3_step(st) == SQLITE_ROW) {
-                    stk.len = 0; stk.data[0] = '\0';
+                    if (stk.data) {
+                        stk.len = 0;
+                        stk.data[0] = '\0';
+                    }
                     buf_append(&stk, (const char *)sqlite3_column_text(st, 0));
                 }
                 sqlite3_finalize(st);
@@ -1758,18 +1936,8 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         buf_append_json_str(&out, stk.data);
         buf_append(&out, "}");
         buf_free(&stk);
-        pthread_mutex_unlock(&g_db_mu);
-        send_response(fd, 200, "OK", "application/json", origin, out.data, out.len);
-        buf_free(&out);
-        return;
-    } else if (strcmp(ep, "interface/Decorations/list") == 0) {
-        pthread_mutex_unlock(&g_db_mu);
-        send_response(fd, 200, "OK", "application/json", origin, "{\"answer\":\"ok\",\"items\":[]}", 26);
-        buf_free(&out);
-        return;
-    } else if (strcmp(ep, "interface/Decorations/getUsageByIsland") == 0) {
-        pthread_mutex_unlock(&g_db_mu);
-        send_response(fd, 200, "OK", "application/json", origin, "{\"answer\":\"ok\",\"usage\":{}}", 26);
+        pthread_mutex_unlock(&core->db_mu);
+        emit_resp(writer, 200, "OK", "application/json", origin, out.data, out.len);
         buf_free(&out);
         return;
     } else if (strcmp(ep, "games/interface/submit_game.php") == 0) {
@@ -1789,7 +1957,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             int64_t now = (int64_t)time(NULL);
             int64_t last_ts = 0;
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db,
+            if (sqlite3_prepare_v2(core->db,
                     "SELECT COALESCE(MAX(created_at), 0) FROM highscores WHERE user_id=?1",
                     -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
@@ -1797,7 +1965,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
                 sqlite3_finalize(st);
             }
             int award = (now - last_ts >= GAME_REWARD_COOLDOWN_SEC) ? GAME_CREDIT_REWARD : 0;
-            if (sqlite3_prepare_v2(g_db,
+            if (sqlite3_prepare_v2(core->db,
                     "INSERT INTO highscores (user_id,gamename,score,created_at) VALUES (?1,?2,?3,?4)",
                     -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
@@ -1810,12 +1978,12 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             if (award > 0) {
                 int64_t old_credits = 0;
                 int64_t new_credits = 0;
-                if (sqlite3_prepare_v2(g_db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
+                if (sqlite3_prepare_v2(core->db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
                     sqlite3_bind_int64(st, 1, uid);
                     if (sqlite3_step(st) == SQLITE_ROW) old_credits = sqlite3_column_int64(st, 0);
                     sqlite3_finalize(st);
                 }
-                if (sqlite3_prepare_v2(g_db,
+                if (sqlite3_prepare_v2(core->db,
                         "UPDATE users SET credits = MIN(credits + ?1, ?2) WHERE id=?3",
                         -1, &st, NULL) == SQLITE_OK) {
                     sqlite3_bind_int(st, 1, award);
@@ -1824,14 +1992,14 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
                     sqlite3_step(st);
                     sqlite3_finalize(st);
                 }
-                if (sqlite3_prepare_v2(g_db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
+                if (sqlite3_prepare_v2(core->db, "SELECT credits FROM users WHERE id=?1", -1, &st, NULL) == SQLITE_OK) {
                     sqlite3_bind_int64(st, 1, uid);
                     if (sqlite3_step(st) == SQLITE_ROW) new_credits = sqlite3_column_int64(st, 0);
                     sqlite3_finalize(st);
                 }
                 int64_t delta = new_credits - old_credits;
                 if (delta > 0) {
-                    db_ledger_record(uid, delta, new_credits, "arcade_reward", "");
+                    db_ledger_record(core->db, uid, delta, new_credits, "arcade_reward", "");
                 }
             }
             buf_appendf(&out, "answer=ok&credits=%d", award);
@@ -1841,7 +2009,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
         Buf j; buf_init(&j);
         buf_append(&j, "[");
         sqlite3_stmt *st = NULL;
-        if (sqlite3_prepare_v2(g_db,
+        if (sqlite3_prepare_v2(core->db,
                 "SELECT u.login, h.score FROM highscores h JOIN users u ON u.id=h.user_id "
                 "WHERE h.gamename=?1 ORDER BY h.score DESC LIMIT 20",
                 -1, &st, NULL) == SQLITE_OK) {
@@ -1870,7 +2038,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             buf_append(&out, "answer=error&message=Invalid+friend_login");
         } else {
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db, "INSERT OR IGNORE INTO friends (user_id,friend_login) VALUES (?1,?2)", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "INSERT OR IGNORE INTO friends (user_id,friend_login) VALUES (?1,?2)", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
                 sqlite3_bind_text(st, 2, fl, -1, SQLITE_TRANSIENT);
                 sqlite3_step(st);
@@ -1888,7 +2056,7 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             buf_append(&out, "answer=error&message=Invalid+friend_login");
         } else {
             sqlite3_stmt *st = NULL;
-            if (sqlite3_prepare_v2(g_db, "DELETE FROM friends WHERE user_id=?1 AND friend_login=?2", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_prepare_v2(core->db, "DELETE FROM friends WHERE user_id=?1 AND friend_login=?2", -1, &st, NULL) == SQLITE_OK) {
                 sqlite3_bind_int64(st, 1, uid);
                 sqlite3_bind_text(st, 2, fl, -1, SQLITE_TRANSIENT);
                 sqlite3_step(st);
@@ -1896,24 +2064,17 @@ static void handle_api(int fd, const char *path, const Params *ps, const char *o
             }
             buf_append(&out, "answer=ok");
         }
-    } else if (strcmp(ep, "friends/get_friends_list.php") == 0 ||
-               strcmp(ep, "friends/get_friends_list2.php") == 0 ||
-               strcmp(ep, "get_friend_requests.php") == 0 ||
-               strcmp(ep, "get_join_room_requests2.php") == 0) {
-        buf_append(&out, "answer=ok&json=%5B%5D");
-    } else if (strcmp(ep, "get_embedInfo.php") == 0) {
-        buf_append(&out, "answer=ok&credits=1000");
-    } else if (strcmp(ep, "store/password_recovery.php") == 0) {
-        buf_append(&out, "answer=ok&has_parent_email=0");
     } else {
         buf_append(&out, "answer=ok");
     }
 
-    pthread_mutex_unlock(&g_db_mu);
-    send_response(fd, http_code, http_status, "application/x-www-form-urlencoded", origin, out.data, out.len);
+    pthread_mutex_unlock(&core->db_mu);
+    emit_resp(writer, http_code, http_status, "application/x-www-form-urlencoded", origin,
+              out.data ? out.data : "", out.len);
     buf_free(&out);
 }
 
+#ifndef POPPYTROPPY_HW_MODULE
 static void *client_thread(void *arg) {
     int fd = (int)(intptr_t)arg;
     struct timeval tv = { .tv_sec = 10, .tv_usec = 0 };
@@ -2014,11 +2175,11 @@ static void *client_thread(void *arg) {
             const char *eol = strstr(v, "\r\n");
             if (eol) {
                 size_t olen = (size_t)(eol - v);
-                if (olen >= sizeof(origin)) olen = sizeof(origin) - 1;
-                memcpy(origin, v, olen);
-                origin[olen] = '\0';
-                /* Reject header injection */
-                if (strpbrk(origin, "\r\n") != NULL) origin[0] = '\0';
+                if (olen > 0 && olen < sizeof(origin)) {
+                    memcpy(origin, v, olen);
+                    origin[olen] = '\0';
+                    if (!origin_is_safe(origin, sizeof(origin))) origin[0] = '\0';
+                }
             }
         } else if (strncasecmp(p, "Upgrade:", 8) == 0) {
             const char *v = p + 8;
@@ -2109,12 +2270,13 @@ static void *client_thread(void *arg) {
 
     Params ps;
     memset(&ps, 0, sizeof(ps));
-    if (qmark) params_parse(&ps, qmark + 1);
-    if (total > header_end) params_parse(&ps, req + header_end);
+    if (qmark) pt_params_parse(&ps, qmark + 1);
+    if (total > header_end) pt_params_parse(&ps, req + header_end);
 
-    handle_api(fd, path, &ps, origin);
+    PtRespWriter writer = { standalone_write_response, &fd };
+    pt_core_handle_api(g_core, path, &ps, origin, &writer);
 
-    params_free(&ps);
+    pt_params_free(&ps);
 
 done:
     free(req);
@@ -2163,15 +2325,19 @@ int main(int argc, char **argv) {
         }
     }
 
-    if (db_init(g_db_path) != 0) return 1;
-    snap_cache_init();
+    char init_err[256] = "";
+    g_core = pt_core_create(g_db_path, g_snap_dir, init_err, sizeof(init_err));
+    if (!g_core) {
+        fprintf(stderr, "Failed to initialize core: %s\n", init_err[0] ? init_err : "unknown");
+        return 1;
+    }
 
     signal(SIGINT, on_sig);
     signal(SIGTERM, on_sig);
     signal(SIGPIPE, SIG_IGN);
 
     g_listen_fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (g_listen_fd < 0) { perror("socket"); snap_cache_free(); return 1; }
+    if (g_listen_fd < 0) { perror("socket"); pt_core_destroy(g_core); return 1; }
     int one = 1;
     setsockopt(g_listen_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
 
@@ -2181,25 +2347,25 @@ int main(int argc, char **argv) {
     addr.sin_port = htons((uint16_t)g_bind_port);
     if (inet_pton(AF_INET, g_bind_host, &addr.sin_addr) != 1) {
         fprintf(stderr, "Invalid bind address: %s\n", g_bind_host);
-        snap_cache_free();
+        pt_core_destroy(g_core);
         return 1;
     }
 
     if (bind(g_listen_fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
         perror("bind");
-        snap_cache_free();
+        pt_core_destroy(g_core);
         return 1;
     }
     if (listen(g_listen_fd, 128) != 0) {
         perror("listen");
-        snap_cache_free();
+        pt_core_destroy(g_core);
         return 1;
     }
 
     fprintf(stderr,
             "[poppytroppy-server] listening on %s:%d (db=%s, snapshots=%s, max_conns=%d, cached_snaps=%zu+%zu+%zu, store_items=%zu)\n",
             g_bind_host, g_bind_port, g_db_path, g_snap_dir, MAX_CONCURRENT_CONNS,
-            g_snap_avatar_parts.len, g_snap_redeemable.len, g_snap_npcs.len, g_store_item_count);
+            g_core->snap_avatar_parts.len, g_core->snap_redeemable.len, g_core->snap_npcs.len, g_core->store_item_count);
 
     while (g_running) {
         struct sockaddr_in cli;
@@ -2234,7 +2400,9 @@ int main(int argc, char **argv) {
         pthread_attr_destroy(&attr);
     }
 
-    snap_cache_free();
-    if (g_db) sqlite3_close(g_db);
+    sfs2x_shutdown();
+    pt_core_destroy(g_core);
+    g_core = NULL;
     return 0;
 }
+#endif /* POPPYTROPPY_HW_MODULE */

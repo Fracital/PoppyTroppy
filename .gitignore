@@ -20,6 +20,8 @@ client-c/wasm/dist/
 
 # C11 build artifacts
 server/poppytroppy-server
+server/libhw_poppytroppy.so
+server/test_hw_poppytroppy
 client-c/poppytroppy-client
 client-c/headless/poppytroppy-headless
 *.o

@@ -35,7 +35,7 @@ jobs:
           cache-dependency-path: loader/package-lock.json
 
       - name: Build server (poppytroppy-server)
-        run: make -C server
+        run: make -C server && make -C server test
 
       - name: Build C11 native client (poppytroppy-client)
         run: make -C client-c

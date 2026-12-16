@@ -20,6 +20,7 @@
 #define SFS_MAX_USER_VARS  64
 #define SFS_MAX_ROOM_VARS  32
 #define SFS_MAX_FRAME_LEN    (64 * 1024)
+#define SFS_MAX_DECODE_DEPTH 16
 #define SFS_MAX_DECODE_NODES 4096
 #define SFS_DEFAULT_ZONE     "Poptropica_20200323"
 
@@ -386,7 +387,7 @@ int sfs_buf_read_f64(sfs_buf *b, double *out) {
 }
 
 int sfs_buf_read_bytes(sfs_buf *b, void *dst, size_t n) {
-    if (b->pos + n > b->len) {
+    if (n > b->len - b->pos) {
         b->err = 1;
         return -1;
     }
@@ -739,8 +740,8 @@ int sfs_encode_val(sfs_buf *out, const sfs_val *v) {
     return -1;
 }
 
-static sfs_val *sfs_decode_val_depth(sfs_buf *in, int depth, int *nodes_left) {
-    if (depth > 32 || !nodes_left || *nodes_left <= 0) return NULL;
+static sfs_val *sfs_decode_val_depth(sfs_buf *in, int depth, int max_depth, int *nodes_left) {
+    if (!in || depth >= max_depth || !nodes_left || *nodes_left <= 0) return NULL;
     (*nodes_left)--;
     uint8_t tag = 0;
     if (sfs_buf_read_u8(in, &tag) != 0) return NULL;
@@ -786,6 +787,7 @@ static sfs_val *sfs_decode_val_depth(sfs_buf *in, int depth, int *nodes_left) {
         case SFS_TYPE_UTF_STRING: {
             uint16_t slen = 0;
             if (sfs_buf_read_u16(in, &slen) != 0) return NULL;
+            if ((size_t)slen > in->len - in->pos) return NULL;
             char *s = malloc((size_t)slen + 1);
             if (!s) return NULL;
             if (sfs_buf_read_bytes(in, s, slen) != 0) {
@@ -800,7 +802,8 @@ static sfs_val *sfs_decode_val_depth(sfs_buf *in, int depth, int *nodes_left) {
         }
         case SFS_TYPE_TEXT: {
             int32_t slen = 0;
-            if (sfs_buf_read_i32(in, &slen) != 0 || slen < 0 || slen > SFS_MAX_FRAME_LEN) {
+            if (sfs_buf_read_i32(in, &slen) != 0 || slen < 0 || slen > SFS_MAX_FRAME_LEN ||
+                (size_t)slen > in->len - in->pos) {
                 return NULL;
             }
             char *s = malloc((size_t)slen + 1);
@@ -817,7 +820,8 @@ static sfs_val *sfs_decode_val_depth(sfs_buf *in, int depth, int *nodes_left) {
         }
         case SFS_TYPE_BYTE_ARRAY: {
             int32_t blen = 0;
-            if (sfs_buf_read_i32(in, &blen) != 0 || blen < 0 || blen > SFS_MAX_FRAME_LEN) {
+            if (sfs_buf_read_i32(in, &blen) != 0 || blen < 0 || blen > SFS_MAX_FRAME_LEN ||
+                (size_t)blen > in->len - in->pos) {
                 return NULL;
             }
             sfs_val *x = sfs_val_alloc(SFS_TYPE_BYTE_ARRAY);
@@ -843,6 +847,11 @@ static sfs_val *sfs_decode_val_depth(sfs_buf *in, int depth, int *nodes_left) {
             uint16_t count = 0;
             if (sfs_buf_read_u16(in, &count) != 0) return NULL;
             if ((int)count > *nodes_left) return NULL;
+            size_t min_elem = 1;
+            if (tag == SFS_TYPE_SHORT_ARRAY || tag == SFS_TYPE_UTF_STRING_ARRAY) min_elem = 2;
+            else if (tag == SFS_TYPE_INT_ARRAY || tag == SFS_TYPE_FLOAT_ARRAY) min_elem = 4;
+            else if (tag == SFS_TYPE_LONG_ARRAY || tag == SFS_TYPE_DOUBLE_ARRAY) min_elem = 8;
+            if ((size_t)count > (in->len - in->pos) / min_elem) return NULL;
             *nodes_left -= (int)count;
             sfs_val *arr = sfs_val_alloc((sfs_data_type)tag);
             if (!arr) return NULL;
@@ -874,7 +883,10 @@ static sfs_val *sfs_decode_val_depth(sfs_buf *in, int depth, int *nodes_left) {
                     item = sfs_val_new_double(v);
                 } else {
                     uint16_t slen = 0;
-                    if (sfs_buf_read_u16(in, &slen) != 0) { sfs_val_free(arr); return NULL; }
+                    if (sfs_buf_read_u16(in, &slen) != 0 || (size_t)slen > in->len - in->pos) {
+                        sfs_val_free(arr);
+                        return NULL;
+                    }
                     char *s = malloc((size_t)slen + 1);
                     if (!s) { sfs_val_free(arr); return NULL; }
                     if (sfs_buf_read_bytes(in, s, slen) != 0) {
@@ -897,11 +909,12 @@ static sfs_val *sfs_decode_val_depth(sfs_buf *in, int depth, int *nodes_left) {
         }
         case SFS_TYPE_SFS_ARRAY: {
             int16_t count = 0;
-            if (sfs_buf_read_i16(in, &count) != 0 || count < 0) return NULL;
+            if (sfs_buf_read_i16(in, &count) != 0 || count < 0 || (int)count > *nodes_left) return NULL;
+            if ((size_t)count > in->len - in->pos) return NULL;
             sfs_val *arr = sfs_val_new_array();
             if (!arr) return NULL;
             for (int16_t i = 0; i < count; i++) {
-                sfs_val *item = sfs_decode_val_depth(in, depth + 1, nodes_left);
+                sfs_val *item = sfs_decode_val_depth(in, depth + 1, max_depth, nodes_left);
                 if (!item || sfs_arr_add(arr, item) != 0) {
                     sfs_val_free(item);
                     sfs_val_free(arr);
@@ -912,12 +925,14 @@ static sfs_val *sfs_decode_val_depth(sfs_buf *in, int depth, int *nodes_left) {
         }
         case SFS_TYPE_SFS_OBJECT: {
             int16_t count = 0;
-            if (sfs_buf_read_i16(in, &count) != 0 || count < 0) return NULL;
+            if (sfs_buf_read_i16(in, &count) != 0 || count < 0 || (int)count > *nodes_left) return NULL;
+            /* Each object entry requires at least 2 bytes of key length plus 1 byte of value tag. */
+            if ((size_t)count > (in->len - in->pos) / 3u) return NULL;
             sfs_val *obj = sfs_val_new_object();
             if (!obj) return NULL;
             for (int16_t i = 0; i < count; i++) {
                 uint16_t klen = 0;
-                if (sfs_buf_read_u16(in, &klen) != 0) {
+                if (sfs_buf_read_u16(in, &klen) != 0 || (size_t)klen > in->len - in->pos) {
                     sfs_val_free(obj);
                     return NULL;
                 }
@@ -929,7 +944,7 @@ static sfs_val *sfs_decode_val_depth(sfs_buf *in, int depth, int *nodes_left) {
                     return NULL;
                 }
                 key[klen] = '\0';
-                sfs_val *val = sfs_decode_val_depth(in, depth + 1, nodes_left);
+                sfs_val *val = sfs_decode_val_depth(in, depth + 1, max_depth, nodes_left);
                 if (!val || sfs_obj_put(obj, key, val) != 0) {
                     free(key);
                     sfs_val_free(val);
@@ -946,7 +961,7 @@ static sfs_val *sfs_decode_val_depth(sfs_buf *in, int depth, int *nodes_left) {
 
 sfs_val *sfs_decode_val(sfs_buf *in) {
     int nodes_left = SFS_MAX_DECODE_NODES;
-    return sfs_decode_val_depth(in, 0, &nodes_left);
+    return sfs_decode_val_depth(in, 0, SFS_MAX_DECODE_DEPTH, &nodes_left);
 }
 
 int sfs_encode_packet(sfs_buf *out, uint8_t ctrl, int16_t action, const sfs_val *params) {
@@ -995,7 +1010,7 @@ int sfs_encode_packet(sfs_buf *out, uint8_t ctrl, int16_t action, const sfs_val 
 
 int sfs_decode_packet(const uint8_t *packet, size_t len,
                       uint8_t *out_ctrl, int16_t *out_action, sfs_val **out_params) {
-    if (!packet || len < 3) return -1;
+    if (!packet || len < 3 || len > SFS_MAX_FRAME_LEN) return -1;
     sfs_buf in;
     sfs_buf_init_view(&in, packet, len);
 
@@ -1013,8 +1028,8 @@ int sfs_decode_packet(const uint8_t *packet, size_t len,
         if (sfs_buf_read_u16(&in, &plen16) != 0) return -1;
         plen = plen16;
     }
-    if (in.pos + plen > in.len) return -1;
-    in.len = in.pos + plen;
+    if (plen > SFS_MAX_FRAME_LEN || (size_t)plen > in.len - in.pos) return -1;
+    in.len = in.pos + (size_t)plen;
 
     sfs_val *root = sfs_decode_val(&in);
     if (!root || root->type != SFS_TYPE_SFS_OBJECT) {
@@ -1024,7 +1039,6 @@ int sfs_decode_packet(const uint8_t *packet, size_t len,
 
     sfs_val *vc = sfs_obj_get(root, "c");
     sfs_val *va = sfs_obj_get(root, "a");
-    sfs_val *vp = sfs_obj_get(root, "p");
     if (!vc || !va) {
         sfs_val_free(root);
         return -1;
@@ -1037,7 +1051,19 @@ int sfs_decode_packet(const uint8_t *packet, size_t len,
         *out_action = (va->type == SFS_TYPE_SHORT) ? va->u.i16 : (int16_t)sfs_obj_get_int(root, "a", 0);
     }
     if (out_params) {
-        *out_params = vp ? sfs_val_clone(vp) : sfs_val_new_object();
+        sfs_val *detached = NULL;
+        for (size_t i = 0; i < root->u.obj.len; i++) {
+            if (strcmp(root->u.obj.entries[i].key, "p") == 0) {
+                detached = root->u.obj.entries[i].val;
+                root->u.obj.entries[i].val = NULL;
+                break;
+            }
+        }
+        *out_params = detached ? detached : sfs_val_new_object();
+        if (!*out_params) {
+            sfs_val_free(root);
+            return -1;
+        }
     }
 
     sfs_val_free(root);
@@ -1233,7 +1259,12 @@ typedef struct {
     bool            active;
     uint32_t        gen;
     int             fd;
-    pthread_mutex_t send_mu;
+    sfs2x_send_fn   send_cb;
+    void           *send_ud;
+    pthread_cond_t  send_done_cv;
+    bool            sending;
+    pthread_t       send_owner;
+    int             in_flight;
     int32_t         user_id;
     char            username[128];
     char            zone[64];
@@ -1295,8 +1326,10 @@ static void sfs_init_locked(void) {
     if (g_sfs_inited) return;
     g_sfs_inited = true;
     for (int i = 0; i < SFS_MAX_PEERS; i++) {
-        pthread_mutex_init(&g_peers[i].send_mu, NULL);
+        pthread_cond_init(&g_peers[i].send_done_cv, NULL);
         g_peers[i].active = false;
+        g_peers[i].sending = false;
+        g_peers[i].in_flight = 0;
         g_peers[i].fd = -1;
         g_peers[i].room_id = -1;
     }
@@ -1417,15 +1450,47 @@ static void peer_clear_vars_locked(sfs_peer *p) {
     p->var_count = 0;
 }
 
-static int send_packet_to_target(sfs_target t, const uint8_t *pkt, size_t len) {
+static int send_frame_to_target(sfs_target t, uint8_t ws_opcode, const uint8_t *pkt, size_t len) {
     sfs_peer *p = &g_peers[t.slot];
-    pthread_mutex_lock(&p->send_mu);
-    int rc = -1;
-    if (p->active && p->gen == t.gen && p->fd >= 0) {
-        rc = sfs_ws_send_frame(p->fd, 0x02u, pkt, len, false);
+    sfs2x_send_fn cb = NULL;
+    void *ud = NULL;
+    int fd = -1;
+
+    pthread_mutex_lock(&g_sfs_mu);
+    while (p->active && p->gen == t.gen && p->sending && !pthread_equal(p->send_owner, pthread_self())) {
+        pthread_cond_wait(&p->send_done_cv, &g_sfs_mu);
     }
-    pthread_mutex_unlock(&p->send_mu);
+    if (!p->active || p->gen != t.gen) {
+        pthread_mutex_unlock(&g_sfs_mu);
+        return -1;
+    }
+    cb = p->send_cb;
+    ud = p->send_ud;
+    fd = p->fd;
+    p->sending = true;
+    p->send_owner = pthread_self();
+    p->in_flight++;
+    pthread_mutex_unlock(&g_sfs_mu);
+
+    int rc = -1;
+    if (cb) {
+        rc = cb(ud, pkt, len);
+    } else if (fd >= 0) {
+        rc = sfs_ws_send_frame(fd, ws_opcode, pkt, len, false);
+    }
+
+    pthread_mutex_lock(&g_sfs_mu);
+    p->in_flight--;
+    if (p->in_flight == 0) {
+        p->sending = false;
+        pthread_cond_broadcast(&p->send_done_cv);
+    }
+    pthread_mutex_unlock(&g_sfs_mu);
     return rc;
+}
+
+static int send_packet_to_target(sfs_target t, const uint8_t *pkt, size_t len) {
+    return send_frame_to_target(t, 0x02u, pkt, len);
 }
 
 static void broadcast_packet(const sfs_target *targets, size_t count,
@@ -1893,12 +1958,12 @@ static void handle_extension_request(int slot, uint32_t gen, const sfs_val *para
     sfs_val_free(res);
 }
 
-static void dispatch_sfs_packet(int slot, uint32_t gen, const uint8_t *data, size_t len) {
+static int dispatch_sfs_packet(int slot, uint32_t gen, const uint8_t *data, size_t len) {
     uint8_t ctrl = 0;
     int16_t action = 0;
     sfs_val *params = NULL;
     if (sfs_decode_packet(data, len, &ctrl, &action, &params) != 0) {
-        return;
+        return -1;
     }
 
     if (ctrl == SFS_CTRL_SYSTEM) {
@@ -1942,6 +2007,134 @@ static void dispatch_sfs_packet(int slot, uint32_t gen, const uint8_t *data, siz
     }
 
     sfs_val_free(params);
+    return 0;
+}
+
+/* =========================================================================
+ * Peer slot lifecycle helpers (shared by standalone WS and sfs2x_session)
+ * ========================================================================= */
+
+static int peer_alloc_slot(int fd, sfs2x_send_fn send_cb, void *send_ud,
+                           const char *client_ip, uint32_t *out_gen) {
+    int slot = -1;
+    uint32_t gen = 0;
+
+    pthread_mutex_lock(&g_sfs_mu);
+    sfs_init_locked();
+    for (int i = 0; i < SFS_MAX_PEERS; i++) {
+        if (!g_peers[i].active && g_peers[i].in_flight == 0) {
+            slot = i;
+            g_peers[i].gen++;
+            gen = g_peers[i].gen;
+            g_peers[i].active = true;
+            g_peers[i].fd = fd;
+            g_peers[i].send_cb = send_cb;
+            g_peers[i].send_ud = send_ud;
+            g_peers[i].user_id = 0;
+            g_peers[i].username[0] = '\0';
+            g_peers[i].zone[0] = '\0';
+            snprintf(g_peers[i].client_ip, sizeof(g_peers[i].client_ip), "%s",
+                     (client_ip && client_ip[0]) ? client_ip : "0.0.0.0");
+            g_peers[i].privilege_id = 1;
+            g_peers[i].room_id = -1;
+            g_peers[i].var_count = 0;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_sfs_mu);
+
+    if (out_gen) *out_gen = gen;
+    return slot;
+}
+
+static void peer_release_slot(int slot, uint32_t gen) {
+    if (slot < 0 || slot >= SFS_MAX_PEERS) return;
+    leave_current_room(slot, gen, false);
+
+    pthread_mutex_lock(&g_sfs_mu);
+    sfs_peer *p = &g_peers[slot];
+    if (p->active && p->gen == gen) {
+        peer_clear_vars_locked(p);
+        p->active = false;
+        p->fd = -1;
+        p->send_cb = NULL;
+        p->send_ud = NULL;
+        p->room_id = -1;
+        pthread_cond_broadcast(&p->send_done_cv);
+        /* Wait for another thread's active send_cb/socket write to finish before returning;
+         * skip waiting when invoked re-entrantly from inside send_cb on the same thread. */
+        while (p->in_flight > 0 && !(p->sending && pthread_equal(p->send_owner, pthread_self()))) {
+            pthread_cond_wait(&p->send_done_cv, &g_sfs_mu);
+        }
+    }
+    pthread_mutex_unlock(&g_sfs_mu);
+}
+
+/* =========================================================================
+ * Transport-agnostic session API
+ * ========================================================================= */
+
+struct sfs2x_session {
+    int      slot;
+    uint32_t gen;
+};
+
+sfs2x_session *sfs2x_session_create(const char *client_ip, sfs2x_send_fn send_cb, void *send_ud) {
+    if (!send_cb) return NULL;
+    sfs2x_session *sess = calloc(1, sizeof(*sess));
+    if (!sess) return NULL;
+    uint32_t gen = 0;
+    int slot = peer_alloc_slot(-1, send_cb, send_ud, client_ip, &gen);
+    if (slot < 0) {
+        free(sess);
+        return NULL;
+    }
+    sess->slot = slot;
+    sess->gen = gen;
+    return sess;
+}
+
+int sfs2x_session_on_binary(sfs2x_session *sess, const uint8_t *data, size_t len) {
+    if (!sess || !data || len == 0 || len > SFS_MAX_FRAME_LEN) return -1;
+    if (sess->slot < 0 || sess->slot >= SFS_MAX_PEERS) return -1;
+    return dispatch_sfs_packet(sess->slot, sess->gen, data, len);
+}
+
+void sfs2x_session_destroy(sfs2x_session *sess) {
+    if (!sess) return;
+    peer_release_slot(sess->slot, sess->gen);
+    free(sess);
+}
+
+void sfs2x_shutdown(void) {
+    pthread_mutex_lock(&g_sfs_mu);
+    if (g_sfs_inited) {
+        for (int i = 0; i < SFS_MAX_PEERS; i++) {
+            peer_clear_vars_locked(&g_peers[i]);
+            g_peers[i].active = false;
+            g_peers[i].sending = false;
+            g_peers[i].in_flight = 0;
+            g_peers[i].fd = -1;
+            g_peers[i].send_cb = NULL;
+            g_peers[i].send_ud = NULL;
+            g_peers[i].room_id = -1;
+            pthread_cond_destroy(&g_peers[i].send_done_cv);
+        }
+        for (int i = 0; i < SFS_MAX_ROOMS; i++) {
+            if (g_rooms[i].active) {
+                for (size_t j = 0; j < g_rooms[i].var_count; j++) {
+                    sfs_val_free(g_rooms[i].vars[j].val);
+                    g_rooms[i].vars[j].val = NULL;
+                }
+                g_rooms[i].var_count = 0;
+                g_rooms[i].active = false;
+            }
+        }
+        g_sfs_inited = false;
+        g_next_user_id = 1;
+        g_next_room_id = 1;
+    }
+    pthread_mutex_unlock(&g_sfs_mu);
 }
 
 /* =========================================================================
@@ -1966,31 +2159,8 @@ int sfs2x_handle_ws(int fd, const char *sec_ws_key, const char *client_ip) {
         return -1;
     }
 
-    int slot = -1;
     uint32_t gen = 0;
-
-    pthread_mutex_lock(&g_sfs_mu);
-    sfs_init_locked();
-    for (int i = 0; i < SFS_MAX_PEERS; i++) {
-        if (!g_peers[i].active) {
-            slot = i;
-            g_peers[i].gen++;
-            gen = g_peers[i].gen;
-            g_peers[i].active = true;
-            g_peers[i].fd = fd;
-            g_peers[i].user_id = 0;
-            g_peers[i].username[0] = '\0';
-            g_peers[i].zone[0] = '\0';
-            snprintf(g_peers[i].client_ip, sizeof(g_peers[i].client_ip), "%s",
-                     client_ip ? client_ip : "0.0.0.0");
-            g_peers[i].privilege_id = 1;
-            g_peers[i].room_id = -1;
-            g_peers[i].var_count = 0;
-            break;
-        }
-    }
-    pthread_mutex_unlock(&g_sfs_mu);
-
+    int slot = peer_alloc_slot(fd, NULL, NULL, client_ip, &gen);
     if (slot < 0) {
         (void)sfs_ws_send_frame(fd, 0x08u, NULL, 0, false);
         return -1;
@@ -2006,36 +2176,22 @@ int sfs2x_handle_ws(int fd, const char *sec_ws_key, const char *client_ip) {
 
         if (opcode == 0x08u) {
             /* WebSocket Close */
-            pthread_mutex_lock(&g_peers[slot].send_mu);
-            (void)sfs_ws_send_frame(fd, 0x08u, payload, plen > 125 ? 125 : plen, false);
-            pthread_mutex_unlock(&g_peers[slot].send_mu);
+            sfs_target self_t = { slot, gen };
+            (void)send_frame_to_target(self_t, 0x08u, payload, plen > 125 ? 125 : plen);
             free(payload);
             break;
         } else if (opcode == 0x09u) {
             /* WebSocket Ping -> Pong */
-            pthread_mutex_lock(&g_peers[slot].send_mu);
-            (void)sfs_ws_send_frame(fd, 0x0Au, payload, plen > 125 ? 125 : plen, false);
-            pthread_mutex_unlock(&g_peers[slot].send_mu);
+            sfs_target self_t = { slot, gen };
+            (void)send_frame_to_target(self_t, 0x0Au, payload, plen > 125 ? 125 : plen);
         } else if (opcode == 0x02u && payload && plen > 0) {
             /* Binary SFS2X packet */
-            dispatch_sfs_packet(slot, gen, payload, plen);
+            (void)dispatch_sfs_packet(slot, gen, payload, plen);
         }
 
         free(payload);
     }
 
-    leave_current_room(slot, gen, false);
-
-    pthread_mutex_lock(&g_sfs_mu);
-    pthread_mutex_lock(&g_peers[slot].send_mu);
-    if (g_peers[slot].active && g_peers[slot].gen == gen) {
-        peer_clear_vars_locked(&g_peers[slot]);
-        g_peers[slot].active = false;
-        g_peers[slot].fd = -1;
-        g_peers[slot].room_id = -1;
-    }
-    pthread_mutex_unlock(&g_peers[slot].send_mu);
-    pthread_mutex_unlock(&g_sfs_mu);
-
+    peer_release_slot(slot, gen);
     return 0;
 }
