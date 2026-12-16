@@ -3339,7 +3339,7 @@
     </svg>
   </div>
 
-  <script src="popc.js?v=20261216c"></script>
+  <script src="popc.js?v=20261216d"></script>
   <script>
     (function () {
       'use strict';
@@ -5047,18 +5047,22 @@
         return formatTitleCase(clean) || 'Item';
       }
 
-      function formatCostumeLabel(raw, kind) {
+      function formatCostumeLabel(raw, kind, slot) {
         var s = String(raw || '').trim();
         var lower = s.toLowerCase();
         if (!s || lower === 'empty' || lower === 'none') {
           return kind === 'outfit' ? 'Poptropican' : 'None';
         }
-        if (/^\d+$/.test(s)) {
-          return 'Style ' + s;
+        if (lower === 'bald') return 'Bald';
+        if (slot && POP_PART_LABELS && POP_PART_LABELS[slot] && POP_PART_LABELS[slot][s]) {
+          return POP_PART_LABELS[slot][s];
         }
-        var stripped = s.replace(/^(?:store|limited|npc|ad|promo|quickpick|qp)_+/i, '');
+        if (/^\d+$/.test(s)) {
+          return kind === 'outfit' ? 'Classic Outfit' : 'Classic';
+        }
+        var stripped = s.replace(/^(?:store|limited|npc|ad|promo|quickpick|qp|wall|misc|furn|appl|flr|floor)_+/i, '');
         if (/^\d+$/.test(stripped)) {
-          return 'Style ' + stripped;
+          return kind === 'outfit' ? 'Classic Outfit' : 'Classic';
         }
         return formatTitleCase(stripped || s);
       }
@@ -5767,20 +5771,269 @@
       }
 
       var POP_SKIN_SWATCHES = [
-        0xFDE7B6, 0xF9D5A7, 0xF4B99F, 0xFFAE92,
-        0xE8A87C, 0xD2996C, 0xB97D4B, 0x8C5D3C,
-        0x745231, 0x52341F, 0xC8E6C9, 0xB3E5FC
+        { rgb: 0xFDEEE6, name: 'Porcelain' },
+        { rgb: 0xFFE5D8, name: 'Fair Ivory' },
+        { rgb: 0xFDDACF, name: 'Soft Peach' },
+        { rgb: 0xFBD0BE, name: 'Warm Peach' },
+        { rgb: 0xF1C0AB, name: 'Light Sand' },
+        { rgb: 0xE9BC9B, name: 'Warm Sand' },
+        { rgb: 0xF9CBA8, name: 'Apricot' },
+        { rgb: 0xF0B892, name: 'Light Tan' },
+        { rgb: 0xF8D4AC, name: 'Creamy Honey' },
+        { rgb: 0xECC08F, name: 'Golden Honey' },
+        { rgb: 0x946439, name: 'Deep Espresso' },
+        { rgb: 0xE3B27B, name: 'Golden Tan' },
+        { rgb: 0xDB9F69, name: 'Warm Caramel' },
+        { rgb: 0xC9915F, name: 'Toasted Bronze' },
+        { rgb: 0xB07E50, name: 'Rich Chestnut' },
+        { rgb: 0xA37246, name: 'Dark Mahogany' },
+        { rgb: 0xD5A95B, name: 'Warm Ochre' },
+        { rgb: 0xDEB979, name: 'Sunlit Olive' }
       ];
       var POP_HAIR_SWATCHES = [
-        0x1F1B18, 0x330F09, 0x513220, 0x7C4A1E,
-        0xB5651D, 0xD49B35, 0xFFC255, 0xF5E096,
-        0xC93B2B, 0x8E44AD, 0x2E86DE, 0xE2E8F0
+        { rgb: 0x8B0F07, name: 'Deep Crimson' },
+        { rgb: 0x1B110B, name: 'Jet Black' },
+        { rgb: 0x570903, name: 'Dark Auburn' },
+        { rgb: 0xDF702F, name: 'Copper Ginger' },
+        { rgb: 0xB96826, name: 'Warm Chestnut' },
+        { rgb: 0xBE5116, name: 'Burnt Sienna' },
+        { rgb: 0xEFEEEC, name: 'Silver White' },
+        { rgb: 0xFAC524, name: 'Golden Blonde' },
+        { rgb: 0xFFFBD5, name: 'Platinum Blonde' },
+        { rgb: 0x543525, name: 'Espresso Brown' },
+        { rgb: 0xE32E04, name: 'Flame Red' },
+        { rgb: 0xFF7700, name: 'Tangerine' },
+        { rgb: 0xFFF000, name: 'Electric Yellow' },
+        { rgb: 0x41F65A, name: 'Neon Lime' },
+        { rgb: 0x1BF1E9, name: 'Aqua Cyan' },
+        { rgb: 0x1B7BF1, name: 'Cobalt Blue' },
+        { rgb: 0xAD1BF1, name: 'Electric Violet' },
+        { rgb: 0xF11BAD, name: 'Hot Magenta' }
       ];
-      var POP_HAIR_STYLES = ['1','2','3','4','5','6','7','8','9','10','11','12','14','15','16','18','20','22','25','28','30','35'];
-      var POP_SHIRT_STYLES = ['1','2','3','4','5','6','7','8','9','10','11','12','13','14','15','16'];
-      var POP_PANTS_STYLES = ['1','2','3','4','5','6','7','8','9','10','11','12','13','14'];
-      var POP_MOUTH_STYLES = ['1','2','10','11','12','13','14','15','16','17','18','19'];
-      var POP_FACIAL_STYLES = ['empty','2','3','4','5','6','7','8'];
+      var POP_HAIR_STYLES = [
+        { id: 'bald', label: 'Bald' },
+        { id: 'char1', label: 'Spiky Crop' },
+        { id: 'char2', label: 'Side Part' },
+        { id: 'char3', label: 'Messy Fringe' },
+        { id: 'char7', label: 'Curly Afro' },
+        { id: 'char8', label: 'Swept Bangs' },
+        { id: 'char10', label: 'Shaggy Layers' },
+        { id: 'char11', label: 'Buzz Cut' },
+        { id: 'char12', label: 'Slicked Back' },
+        { id: 'char14', label: 'Tousled Mop' },
+        { id: 'char16', label: 'Classic Pompadour' },
+        { id: 'char17', label: 'Wavy Bob' },
+        { id: 'char23', label: 'Long Waves' },
+        { id: 'char24', label: 'High Ponytail' },
+        { id: 'char25', label: 'Twin Pigtails' },
+        { id: 'char26', label: 'Shoulder Flip' },
+        { id: 'char27', label: 'Straight Curtain' },
+        { id: 'char28', label: 'Braided Buns' },
+        { id: 'char29', label: 'Layered Bob' },
+        { id: 'char32', label: 'Pixie Cut' },
+        { id: 'char33', label: 'Loose Curls' },
+        { id: 'char34', label: 'Side Ponytail' },
+        { id: 'char38', label: 'Long Straight' },
+        { id: 'char40', label: 'Fluffy Curls' },
+        { id: 'char41', label: 'Classic Updo' },
+        { id: 'char42', label: 'Sleek Fringe' }
+      ];
+      var POP_SHIRT_STYLES = [
+        { id: 'char2', label: 'Classic Tee' },
+        { id: 'char3', label: 'Striped Polo' },
+        { id: 'char4', label: 'Zip Hoodie' },
+        { id: 'char5', label: 'Varsity Jacket' },
+        { id: 'char7', label: 'Flannel Shirt' },
+        { id: 'char8', label: 'Ringer Tee' },
+        { id: 'char10', label: 'Track Jacket' },
+        { id: 'char11', label: 'Button-Down' },
+        { id: 'char13', label: 'Crewneck Sweater' },
+        { id: 'char14', label: 'Graphic Tee' },
+        { id: 'char15', label: 'Denim Vest' },
+        { id: 'char17', label: 'Raglan Sleeve' },
+        { id: 'char18', label: 'Pullover Hoodie' },
+        { id: 'char19', label: 'Sport Jersey' },
+        { id: 'char23', label: 'Scoop Neck' },
+        { id: 'char25', label: 'Cardigan' },
+        { id: 'char27', label: 'Striped Longsleeve' },
+        { id: 'char29', label: 'Layered Tank' },
+        { id: 'char31', label: 'Blazer Top' },
+        { id: 'char33', label: 'Ruffle Blouse' },
+        { id: 'char35', label: 'Cropped Jacket' },
+        { id: 'char37', label: 'Tunic Top' },
+        { id: 'char39', label: 'V-Neck Sweater' },
+        { id: 'char40', label: 'Turtleneck' },
+        { id: 'char41', label: 'Hooded Vest' }
+      ];
+      var POP_PANTS_STYLES = [
+        { id: 'char1', label: 'Denim Jeans' },
+        { id: 'char2', label: 'Cargo Shorts' },
+        { id: 'char3', label: 'Chino Trousers' },
+        { id: 'char9', label: 'Athletic Shorts' },
+        { id: 'char12', label: 'Track Pants' },
+        { id: 'char13', label: 'Cuffed Jeans' },
+        { id: 'char14', label: 'Khaki Slacks' },
+        { id: 'char15', label: 'Board Shorts' },
+        { id: 'char16', label: 'Relaxed Jeans' },
+        { id: 'char17', label: 'Jogger Pants' },
+        { id: 'char19', label: 'Dark Denim' },
+        { id: 'char23', label: 'Pleated Skirt' },
+        { id: 'char24', label: 'Skinny Jeans' },
+        { id: 'char26', label: 'Denim Shorts' },
+        { id: 'char28', label: 'Capri Pants' },
+        { id: 'char32', label: 'A-Line Skirt' },
+        { id: 'char33', label: 'Leggings' },
+        { id: 'char34', label: 'High-Waist Jeans' },
+        { id: 'char36', label: 'Flared Trousers' },
+        { id: 'char37', label: 'Layered Skirt' },
+        { id: 'char38', label: 'Bootcut Jeans' },
+        { id: 'char39', label: 'Sport Leggings' },
+        { id: 'char40', label: 'Maxi Skirt' },
+        { id: 'char41', label: 'Corduroy Pants' },
+        { id: 'char42', label: 'Tailored Slacks' }
+      ];
+      var POP_MOUTH_STYLES = [
+        { id: '1', label: 'Cheerful Smile' },
+        { id: '15', label: 'Wide Grin' },
+        { id: 'ppharaoh', label: 'Pharaoh Smirk' },
+        { id: 'barpatron1', label: 'Wry Grin' },
+        { id: 'thinking', label: 'Thoughtful' },
+        { id: 'fisherman', label: 'Sailor Grin' },
+        { id: 'gardener', label: 'Warm Smile' },
+        { id: 'ppunkguy', label: 'Punk Grin' },
+        { id: 'pnerd', label: 'Buck-Tooth Grin' },
+        { id: 'pvampire_boy', label: 'Vampire Fangs' },
+        { id: 'nessie_tourist', label: 'Surprised Ooh' },
+        { id: 'pfool', label: 'Jester Grin' },
+        { id: 'sponsorlm_stella', label: 'Star Smile' },
+        { id: 'ppopgirl1', label: 'Pop Star Smile' },
+        { id: 'sponsorpinofairy', label: 'Fairy Smile' },
+        { id: 'pshedevil', label: 'Mischievous Smirk' },
+        { id: 'sponsor_selenag', label: 'Bright Smile' },
+        { id: 'sponsorheatherg', label: 'Sweet Smile' },
+        { id: 'skullnavigator', label: 'Pirate Grin' },
+        { id: 'athena', label: 'Serene Smile' },
+        { id: 'pvampire_girl2', label: 'Fanged Smirk' },
+        { id: 'poutlaw_girls', label: 'Outlaw Smirk' },
+        { id: 'p_seacaptain_girl', label: 'Captain Grin' }
+      ];
+      var POP_FACIAL_STYLES = [
+        { id: 'empty', label: 'None' },
+        { id: '2', label: 'Round Glasses' },
+        { id: '3', label: 'Square Glasses' },
+        { id: '4', label: 'Cool Shades' },
+        { id: '5', label: 'Sport Visor' },
+        { id: '6', label: 'Cat-Eye Glasses' },
+        { id: '7', label: 'Retro Frames' },
+        { id: '8', label: 'Aviator Shades' },
+        { id: 'eyepatch', label: 'Pirate Eyepatch' },
+        { id: 'nerd', label: 'Thick-Rim Glasses' },
+        { id: 'gretchen_glasses', label: 'Oval Glasses' },
+        { id: 'nw_glasses02', label: 'Sleek Glasses' },
+        { id: 'hard_hat', label: 'Hard Hat' },
+        { id: 'scuba', label: 'Scuba Mask' },
+        { id: 'viking', label: 'Viking Helm' },
+        { id: 'explorer', label: 'Explorer Hat' },
+        { id: 'lightningknight', label: 'Knight Visor' },
+        { id: 'store_fashion_ninja', label: 'Ninja Mask' },
+        { id: 'survival_nightvision', label: 'Night-Vision Goggles' }
+      ];
+
+      var POP_PART_LABELS = { hair: {}, shirt: {}, pants: {}, mouth: {}, facial: {} };
+      (function indexPartLabels() {
+        var tables = {
+          hair: POP_HAIR_STYLES,
+          shirt: POP_SHIRT_STYLES,
+          pants: POP_PANTS_STYLES,
+          mouth: POP_MOUTH_STYLES,
+          facial: POP_FACIAL_STYLES
+        };
+        Object.keys(tables).forEach(function (slot) {
+          tables[slot].forEach(function (entry) {
+            POP_PART_LABELS[slot][entry.id] = entry.label;
+          });
+        });
+      })();
+
+      /* Non-blocking sync with /pop/api/get_avatar_parts.php so Costumizer stays aligned with the C server catalog. */
+      var avatarPartsSynced = false;
+      function syncAvatarPartsFromServer() {
+        if (avatarPartsSynced) return;
+        avatarPartsSynced = true;
+        fetch(cfg.apiBase + '/get_avatar_parts.php', { cache: 'no-store' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (data) {
+            if (!data || typeof data !== 'object') return;
+            var skinByRgb = {};
+            POP_SKIN_SWATCHES.forEach(function (s) { skinByRgb[s.rgb] = s.name; });
+            var hairByRgb = {};
+            POP_HAIR_SWATCHES.forEach(function (s) { hairByRgb[s.rgb] = s.name; });
+
+            var serverSkins = (data.M && Array.isArray(data.M.skinColor)) ? data.M.skinColor : [];
+            if (serverSkins.length > 0) {
+              var nextSkins = [];
+              var seenSkin = {};
+              serverSkins.forEach(function (c) {
+                var rgb = (Number(c) >>> 0) & 0xFFFFFF;
+                if (seenSkin[rgb]) return;
+                seenSkin[rgb] = true;
+                nextSkins.push({ rgb: rgb, name: skinByRgb[rgb] || ('Skin Tone ' + hexColor(rgb).toUpperCase()) });
+              });
+              if (nextSkins.length > 0) POP_SKIN_SWATCHES = nextSkins;
+            }
+
+            var serverHairColors = (data.M && Array.isArray(data.M.hairColor)) ? data.M.hairColor : [];
+            if (serverHairColors.length > 0) {
+              var nextHairs = [];
+              var seenHair = {};
+              serverHairColors.forEach(function (c) {
+                var rgb = (Number(c) >>> 0) & 0xFFFFFF;
+                if (seenHair[rgb]) return;
+                seenHair[rgb] = true;
+                nextHairs.push({ rgb: rgb, name: hairByRgb[rgb] || ('Hair Color ' + hexColor(rgb).toUpperCase()) });
+              });
+              if (nextHairs.length > 0) POP_HAIR_SWATCHES = nextHairs;
+            }
+
+            function reorderKnownParts(currentList, slotKey) {
+              var knownById = {};
+              currentList.forEach(function (it) { knownById[it.id] = it; });
+              var ordered = [];
+              var added = {};
+              if (knownById.bald) {
+                ordered.push(knownById.bald);
+                added.bald = true;
+              }
+              ['M', 'F', 'N'].forEach(function (g) {
+                var arr = data[g] && Array.isArray(data[g][slotKey]) ? data[g][slotKey] : [];
+                arr.forEach(function (id) {
+                  var key = String(id || '');
+                  if (knownById[key] && !added[key]) {
+                    ordered.push(knownById[key]);
+                    added[key] = true;
+                  }
+                });
+              });
+              currentList.forEach(function (it) {
+                if (!added[it.id]) {
+                  ordered.push(it);
+                  added[it.id] = true;
+                }
+              });
+              return ordered;
+            }
+
+            POP_HAIR_STYLES = reorderKnownParts(POP_HAIR_STYLES, 'hair');
+            POP_SHIRT_STYLES = reorderKnownParts(POP_SHIRT_STYLES, 'shirt');
+            POP_PANTS_STYLES = reorderKnownParts(POP_PANTS_STYLES, 'pants');
+            POP_MOUTH_STYLES = reorderKnownParts(POP_MOUTH_STYLES, 'mouth');
+
+            if (costumizerModalEl && costumizerModalEl.style.display && costumizerModalEl.style.display !== 'none') {
+              renderCostumizer(false);
+            }
+          })
+          .catch(function () {});
+      }
 
       function hexColor(rgb) {
         return '#' + ((rgb >>> 0) & 0xFFFFFF).toString(16).padStart(6, '0');
@@ -5788,6 +6041,7 @@
 
       function renderCostumizer(animatePreview) {
         if (!cGetLookJson) return;
+        syncAvatarPartsFromServer();
         var look = null;
         try { look = JSON.parse(cGetLookJson()); } catch (_) {}
         if (!look) return;
@@ -5811,33 +6065,32 @@
         if (costumeTabSkin) {
           costumeTabSkin.innerHTML =
             '<div class="pop-part-section-label">Skin Tone</div>' +
-            '<div class="pop-swatch-grid">' + POP_SKIN_SWATCHES.map(function (rgb) {
-              var active = ((look.skinColor >>> 0) === rgb) ? ' is-active' : '';
-              return '<button type="button" class="pop-swatch-btn' + active + '" style="background:' + hexColor(rgb) + '" data-skin-rgb="' + rgb + '" data-pop-clickable="1" aria-label="Skin tone ' + hexColor(rgb) + '"></button>';
+            '<div class="pop-swatch-grid">' + POP_SKIN_SWATCHES.map(function (sw) {
+              var active = ((look.skinColor >>> 0) === sw.rgb) ? ' is-active' : '';
+              return '<button type="button" class="pop-swatch-btn' + active + '" style="background:' + hexColor(sw.rgb) + '" data-skin-rgb="' + sw.rgb + '" data-pop-clickable="1" title="' + escapeHtml(sw.name) + '" aria-label="Skin tone: ' + escapeHtml(sw.name) + '"></button>';
             }).join('') + '</div>';
         }
 
         if (costumeTabHair) {
           costumeTabHair.innerHTML =
             '<div class="pop-part-section-label">Hair Color</div>' +
-            '<div class="pop-swatch-grid">' + POP_HAIR_SWATCHES.map(function (rgb) {
-              var active = ((look.hairColor >>> 0) === rgb) ? ' is-active' : '';
-              return '<button type="button" class="pop-swatch-btn' + active + '" style="background:' + hexColor(rgb) + '" data-hair-rgb="' + rgb + '" data-pop-clickable="1" aria-label="Hair color ' + hexColor(rgb) + '"></button>';
+            '<div class="pop-swatch-grid">' + POP_HAIR_SWATCHES.map(function (sw) {
+              var active = ((look.hairColor >>> 0) === sw.rgb) ? ' is-active' : '';
+              return '<button type="button" class="pop-swatch-btn' + active + '" style="background:' + hexColor(sw.rgb) + '" data-hair-rgb="' + sw.rgb + '" data-pop-clickable="1" title="' + escapeHtml(sw.name) + '" aria-label="Hair color: ' + escapeHtml(sw.name) + '"></button>';
             }).join('') + '</div>' +
             '<div class="pop-part-section-label">Hair Style</div>' +
-            '<div class="pop-part-pills">' + POP_HAIR_STYLES.map(function (id) {
-              var active = (String(look.hair) === id) ? ' is-active' : '';
-              return '<button type="button" class="pop-part-pill' + active + '" data-part-slot="hair" data-part-id="' + id + '" data-pop-clickable="1">' + escapeHtml(formatCostumeLabel(id, 'part')) + '</button>';
+            '<div class="pop-part-pills">' + POP_HAIR_STYLES.map(function (part) {
+              var active = (String(look.hair) === part.id) ? ' is-active' : '';
+              return '<button type="button" class="pop-part-pill' + active + '" data-part-slot="hair" data-part-id="' + escapeHtml(part.id) + '" data-pop-clickable="1">' + escapeHtml(part.label) + '</button>';
             }).join('') + '</div>';
         }
 
         if (costumeTabStyle) {
-          function buildRow(label, slot, ids, curVal) {
+          function buildRow(label, slot, items, curVal) {
             return '<div class="pop-part-section-label">' + label + '</div>' +
-              '<div class="pop-part-pills">' + ids.map(function (id) {
-                var active = (String(curVal || '') === id) ? ' is-active' : '';
-                var text = formatCostumeLabel(id, 'part');
-                return '<button type="button" class="pop-part-pill' + active + '" data-part-slot="' + slot + '" data-part-id="' + id + '" data-pop-clickable="1">' + escapeHtml(text) + '</button>';
+              '<div class="pop-part-pills">' + items.map(function (part) {
+                var active = (String(curVal || '') === part.id) ? ' is-active' : '';
+                return '<button type="button" class="pop-part-pill' + active + '" data-part-slot="' + slot + '" data-part-id="' + escapeHtml(part.id) + '" data-pop-clickable="1">' + escapeHtml(part.label) + '</button>';
               }).join('') + '</div>';
           }
           costumeTabStyle.innerHTML =
@@ -6296,7 +6549,7 @@
         window.requestAnimationFrame(rafLoop);
       }
 
-      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261216c'; } })]).then(function (results) {
+      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261216d'; } })]).then(function (results) {
         mod = results[1];
         cInit = mod.cwrap('popc_init', 'number', ['number', 'number']);
         cResize = mod.cwrap('popc_resize', null, ['number', 'number']);

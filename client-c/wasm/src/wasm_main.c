@@ -192,6 +192,7 @@ typedef struct {
     char prev_island[64];
     char prev_scene_name[64];
     bool has_pending_spawn;
+    bool spawned_via_door;
     float pending_spawn_x;
     float pending_spawn_y;
     bool has_pending_spawn_dir;
@@ -710,6 +711,43 @@ static bool ascii_ieq_cstr(const char *a, const char *b) {
     return *a == '\0' && *b == '\0';
 }
 
+static bool ascii_ieq_n(const char *a, size_t alen, const char *b) {
+    if (!a || !b) return false;
+    size_t blen = strlen(b);
+    if (alen != blen) return false;
+    for (size_t i = 0; i < alen; i++) {
+        if (ascii_tolower(a[i]) != ascii_tolower(b[i])) return false;
+    }
+    return true;
+}
+
+/*
+ * Normalize get_avatar_parts.php eyeState tokens (open_male, open_female,
+ * squint_male, squint_female, casual, angry, happy) to canonical base states.
+ */
+static bool normalize_eye_state_cstr(const char *raw, char *out_norm, size_t cap) {
+    if (!raw || !raw[0]) return false;
+    size_t len = strlen(raw);
+    if (len > 5 && ascii_ieq_n(raw + len - 5, 5, "_male")) {
+        len -= 5;
+    } else if (len > 7 && ascii_ieq_n(raw + len - 7, 7, "_female")) {
+        len -= 7;
+    }
+    static const char *const kStates[] = {
+        "open", "squint", "casual", "angry", "happy",
+        "mean", "cry", "laugh", "blink", "closed"
+    };
+    for (size_t i = 0; i < sizeof(kStates) / sizeof(kStates[0]); i++) {
+        if (ascii_ieq_n(raw, len, kStates[i])) {
+            if (out_norm && cap > 0) {
+                snprintf(out_norm, cap, "%s", kStates[i]);
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool ascii_starts_with_ci_cstr(const char *s, const char *prefix) {
     if (!s || !prefix) return false;
     while (*prefix) {
@@ -935,11 +973,16 @@ static void draw_avatar_instance(int target_slot, float sx, float sy, float scal
         const popc_part_gaf_t *part = find_part_gaf(key);
         if (!part) {
             js_request_avatar_part(folder, cmd->part_name);
-            /* If an optional mouth failed, try mouth/1 fallback if already cached. */
+            /* If an optional mouth or special eye part failed, try default fallback if cached. */
             if (cmd->slot == POP_SLOT_MOUTH && strcmp(cmd->part_name, "1") != 0) {
                 part = find_part_gaf("mouth/1");
                 if (part) {
                     snprintf(key, sizeof(key), "mouth/1");
+                }
+            } else if (cmd->slot == POP_SLOT_EYES && strcmp(cmd->part_name, "eyes") != 0) {
+                part = find_part_gaf("eyes/eyes");
+                if (part) {
+                    snprintf(key, sizeof(key), "eyes/eyes");
                 }
             }
             if (!part) continue;
@@ -1028,6 +1071,27 @@ static bool find_surface_below(float wx, float start_y, float max_y,
 
 static bool find_platform_below(float wx, float start_y, float max_y, float *out_y) {
     return find_surface_below(wx, start_y, max_y, out_y, NULL);
+}
+
+static bool is_player_inside_wall(float wx, float wy) {
+    return hit_mask_sample(wx, wy - 24.0f) == POPC_HIT_WALL ||
+           hit_mask_sample(wx, wy - 34.0f) == POPC_HIT_WALL ||
+           hit_mask_sample(wx, wy - 52.0f) == POPC_HIT_WALL;
+}
+
+static float nudge_player_out_of_wall(float wx, float wy) {
+    if (!is_player_inside_wall(wx, wy)) {
+        return wx;
+    }
+    float left = g.scene.bounds.left + 24.0f;
+    float right = g.scene.bounds.right - 24.0f;
+    for (float dist = 16.0f; dist <= 160.0f; dist += 16.0f) {
+        float rx = clampf(wx + dist, left, right);
+        if (!is_player_inside_wall(rx, wy)) return rx;
+        float lx = clampf(wx - dist, left, right);
+        if (!is_player_inside_wall(lx, wy)) return lx;
+    }
+    return wx;
 }
 
 static void clamp_camera_to_scene(pop_camera_t *cam) {
@@ -1476,6 +1540,23 @@ static void sync_ui_dom(void) {
     }
 }
 
+static void reset_scene_transient_state(void) {
+    g.pending_interact_npc = -1;
+    g.pending_interact_door = -1;
+    g.pending_interact_item = -1;
+    g.hovered_npc = -1;
+    g.hovered_door = -1;
+    g.hovered_item = -1;
+    g.nearest_door = -1;
+    g.nearest_item = -1;
+    g.climbing = false;
+    g.in_water = false;
+    g.climb_time = 0.0f;
+    g.spin_active = false;
+    g.spin_angle = 0.0f;
+    g.click_move_active = false;
+}
+
 static void begin_scene_travel_with_spawn(const char *island, const char *scene_name,
                                           bool has_spawn, float sx, float sy,
                                           bool has_dir, bool facing_left) {
@@ -1489,9 +1570,7 @@ static void begin_scene_travel_with_spawn(const char *island, const char *scene_
     }
 
     dialog_close();
-    g.pending_interact_npc = -1;
-    g.pending_interact_door = -1;
-    g.pending_interact_item = -1;
+    reset_scene_transient_state();
     g.menu_tray_open = false;
     g.has_pending_spawn = has_spawn;
     g.pending_spawn_x = sx;
@@ -2424,6 +2503,7 @@ int popc_load_bundle(const char *island, const char *scene_name,
     float right = g.scene.bounds.right;
     float top = g.scene.bounds.top;
     float bottom = g.scene.bounds.bottom;
+    g.spawned_via_door = g.has_pending_spawn;
     if (g.has_pending_spawn) {
         g.scene.player_spawn_x = clampf(g.pending_spawn_x, left + 24.0f, right - 24.0f);
         g.scene.player_spawn_y = clampf(g.pending_spawn_y, top + 60.0f, bottom);
@@ -2454,9 +2534,7 @@ int popc_load_bundle(const char *island, const char *scene_name,
     build_scene_doors();
 
     g.scene_loaded = true;
-    g.climbing = false;
-    g.in_water = false;
-    g.climb_time = 0.0f;
+    reset_scene_transient_state();
     g.scene_bounce_vy = -1000.0f;
     for (size_t i = 0; i < g.scene.hit_count; i++) {
         const pop_hit_t *H = &g.scene.hits[i];
@@ -2467,15 +2545,9 @@ int popc_load_bundle(const char *island, const char *scene_name,
         }
     }
     snap_camera_to_player();
-    g.click_move_active = false;
     g.walk_time = 0.0f;
     g.footstep_phase = 0;
     g.jump_time = 0.0f;
-    g.nearest_item = -1;
-    g.hovered_item = -1;
-    g.pending_interact_item = -1;
-    g.spin_active = false;
-    g.spin_angle = 0.0f;
     /* Stagger each NPC's initial animation phase so idle NPCs do not move in unison. */
     for (size_t i = 0; i < POP_MAX_NPCS; i++) {
         g.npc_anim_time[i] = (float)i * 0.6180339f * 1.7f;
@@ -2572,11 +2644,54 @@ int popc_load_hit_mask(const uint8_t *cells, int w, int h, float scale) {
     g.hit_h = h;
     g.hit_scale = scale;
 
-    /* Snap player cleanly onto nearest real platform below spawn if floating. */
+    /* Snap player cleanly onto nearest real platform below spawn and free from walls. */
     if (g.scene_loaded) {
+        float px = nudge_player_out_of_wall(g.eng.player.x, g.eng.player.y);
+        float py = g.eng.player.y;
         float land_y = 0.0f;
-        if (find_platform_below(g.eng.player.x, g.eng.player.y - 32.0f,
-                                g.scene.bounds.bottom, &land_y)) {
+        float max_snap_y = fminf(g.scene.bounds.bottom, py + 180.0f);
+        bool grounded = false;
+
+        /* If spawn starts inside a thick platform surface, scan upward for its top edge. */
+        if (is_standable_kind(hit_mask_sample(px, py - 32.0f))) {
+            float step = 1.0f / (g.hit_scale > 0.01f ? g.hit_scale : 0.25f);
+            if (step < 2.0f) step = 2.0f;
+            for (float y = py - 32.0f; y >= fmaxf(g.scene.bounds.top, py - 128.0f); y -= step) {
+                if (!is_standable_kind(hit_mask_sample(px, y))) {
+                    land_y = y + step;
+                    grounded = true;
+                    break;
+                }
+            }
+        }
+        if (!grounded && find_platform_below(px, py - 32.0f, max_snap_y, &land_y)) {
+            grounded = true;
+        }
+        /* Try small horizontal offsets near door edges to catch adjacent thin floors. */
+        if (!grounded) {
+            static const float kOffsets[4] = { -16.0f, 16.0f, -32.0f, 32.0f };
+            float left = g.scene.bounds.left + 24.0f;
+            float right = g.scene.bounds.right - 24.0f;
+            for (int oi = 0; oi < 4; oi++) {
+                float tx = clampf(px + kOffsets[oi], left, right);
+                if (!is_player_inside_wall(tx, py) &&
+                    find_platform_below(tx, py - 32.0f, max_snap_y, &land_y)) {
+                    px = tx;
+                    grounded = true;
+                    break;
+                }
+            }
+        }
+        /* For default scene spawns high above base ground, fall back to full-height scan. */
+        if (!grounded && !g.spawned_via_door &&
+            find_platform_below(px, py - 32.0f, g.scene.bounds.bottom, &land_y)) {
+            grounded = true;
+        }
+
+        if (grounded) {
+            px = nudge_player_out_of_wall(px, land_y);
+            g.eng.player.x = px;
+            g.eng.player.prev_x = px;
             g.eng.player.y = land_y;
             g.eng.player.prev_y = land_y;
             g.eng.player.vy = 0.0f;
@@ -2587,7 +2702,11 @@ int popc_load_hit_mask(const uint8_t *cells, int w, int h, float scale) {
                 base_floor = g.scene.camera_limits.bottom;
             }
             g.scene_floor_y = (land_y > base_floor) ? land_y : base_floor;
+        } else if (px != g.eng.player.x) {
+            g.eng.player.x = px;
+            g.eng.player.prev_x = px;
         }
+        g.spawned_via_door = false;
         snap_camera_to_player();
         pop_engine_sample_render(&g.eng, &g.render);
     }
@@ -2883,6 +3002,8 @@ const char *popc_get_look_json(void) {
     pos = append_json_escaped(buf, sizeof(buf), pos, g.player_look.parts[POP_SLOT_OVERSHIRT]);
     pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",\"overpants\":");
     pos = append_json_escaped(buf, sizeof(buf), pos, g.player_look.parts[POP_SLOT_OVERPANTS]);
+    pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",\"eyeState\":");
+    pos = append_json_escaped(buf, sizeof(buf), pos, g.player_look.eye_state);
     pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",\"quickpicks\":[");
     for (size_t i = 0; i < g.quickpick_count && pos + 160 < sizeof(buf); i++) {
         if (i > 0) pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ",");
@@ -2925,6 +3046,26 @@ void popc_set_look_color(int which, uint32_t rgb) {
 EMSCRIPTEN_KEEPALIVE
 void popc_set_look_part(const char *slot, const char *part_name) {
     if (!slot || !slot[0]) return;
+
+    if (strcmp(slot, "eyeState") == 0 || strcmp(slot, "eyes") == 0) {
+        const char *val = (part_name && part_name[0]) ? part_name : "squint";
+        char norm_state[24];
+        if (normalize_eye_state_cstr(val, norm_state, sizeof(norm_state))) {
+            snprintf(g.player_look.eye_state, sizeof(g.player_look.eye_state), "%s", norm_state);
+            if (!g.player_look.parts[POP_SLOT_EYES][0] ||
+                normalize_eye_state_cstr(g.player_look.parts[POP_SLOT_EYES], NULL, 0)) {
+                snprintf(g.player_look.parts[POP_SLOT_EYES], sizeof(g.player_look.parts[POP_SLOT_EYES]), "eyes");
+            }
+            js_request_avatar_part("eyes", g.player_look.parts[POP_SLOT_EYES]);
+        } else if (strcmp(slot, "eyes") == 0 &&
+                   !ascii_ieq_cstr(val, "empty") && !ascii_ieq_cstr(val, "none")) {
+            snprintf(g.player_look.parts[POP_SLOT_EYES], sizeof(g.player_look.parts[POP_SLOT_EYES]), "%s", val);
+            js_request_avatar_part("eyes", val);
+        }
+        sync_ui_dom();
+        return;
+    }
+
     PopPartSlot s = POP_SLOT_COUNT;
     if (strcmp(slot, "hair") == 0) s = POP_SLOT_HAIR;
     else if (strcmp(slot, "shirt") == 0) s = POP_SLOT_SHIRT;
@@ -2936,20 +3077,31 @@ void popc_set_look_part(const char *slot, const char *part_name) {
     else if (strcmp(slot, "overpants") == 0) s = POP_SLOT_OVERPANTS;
     else if (strcmp(slot, "pack") == 0) s = POP_SLOT_PACK;
     else if (strcmp(slot, "item") == 0) s = POP_SLOT_ITEM;
+    else if (strcmp(slot, "item2") == 0) s = POP_SLOT_ITEM2;
     if (s == POP_SLOT_COUNT) return;
 
-    const char *val = (part_name && part_name[0]) ? part_name : "empty";
-    snprintf(g.player_look.parts[s], sizeof(g.player_look.parts[s]), "%s", val);
-    /* Clear overshirt/overpants when picking a base shirt or pants so the change is visible. */
-    if (s == POP_SLOT_SHIRT) {
-        snprintf(g.player_look.parts[POP_SLOT_OVERSHIRT], sizeof(g.player_look.parts[POP_SLOT_OVERSHIRT]), "empty");
-    } else if (s == POP_SLOT_PANTS) {
-        snprintf(g.player_look.parts[POP_SLOT_OVERPANTS], sizeof(g.player_look.parts[POP_SLOT_OVERPANTS]), "empty");
-    }
-    if (strcmp(val, "empty") != 0 && strcmp(val, "none") != 0) {
+    bool is_clear = (!part_name || !part_name[0] ||
+                     ascii_ieq_cstr(part_name, "empty") ||
+                     ascii_ieq_cstr(part_name, "none") ||
+                     (s == POP_SLOT_HAIR && ascii_ieq_cstr(part_name, "bald")));
+
+    if (is_clear) {
+        if (s == POP_SLOT_HAIR || s == POP_SLOT_FACIAL || s == POP_SLOT_MARKS ||
+            s == POP_SLOT_ITEM || s == POP_SLOT_ITEM2 || s == POP_SLOT_PACK ||
+            s == POP_SLOT_OVERSHIRT || s == POP_SLOT_OVERPANTS) {
+            g.player_look.parts[s][0] = '\0';
+        }
+    } else {
+        snprintf(g.player_look.parts[s], sizeof(g.player_look.parts[s]), "%s", part_name);
+        /* Clear overshirt/overpants when picking a base shirt or pants so the change is visible. */
+        if (s == POP_SLOT_SHIRT) {
+            g.player_look.parts[POP_SLOT_OVERSHIRT][0] = '\0';
+        } else if (s == POP_SLOT_PANTS) {
+            g.player_look.parts[POP_SLOT_OVERPANTS][0] = '\0';
+        }
         const char *folder = pop_avatar_slot_folder(s);
         if (folder && folder[0]) {
-            js_request_avatar_part(folder, val);
+            js_request_avatar_part(folder, part_name);
         }
     }
     sync_ui_dom();

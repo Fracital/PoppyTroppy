@@ -32,6 +32,48 @@ static void copy_cstr(const char *src, char *dst, size_t cap) {
     snprintf(dst, cap, "%s", src);
 }
 
+static char ascii_tolower_ch(char c) {
+    return (c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c;
+}
+
+static bool ascii_ieq_n(const char *a, size_t alen, const char *b) {
+    if (!a || !b) return false;
+    size_t blen = strlen(b);
+    if (alen != blen) return false;
+    for (size_t i = 0; i < alen; i++) {
+        if (ascii_tolower_ch(a[i]) != ascii_tolower_ch(b[i])) return false;
+    }
+    return true;
+}
+
+/*
+ * Normalize get_avatar_parts.php / XML eyeState values such as open_male,
+ * open_female, squint_male, squint_female, casual, angry, and happy to their
+ * canonical base state so eyes always render with the real eyes.gaf asset.
+ */
+static bool normalize_eye_state_cstr(const char *raw, char *out_norm, size_t cap) {
+    if (!raw || !raw[0]) return false;
+    size_t len = strlen(raw);
+    if (len > 5 && ascii_ieq_n(raw + len - 5, 5, "_male")) {
+        len -= 5;
+    } else if (len > 7 && ascii_ieq_n(raw + len - 7, 7, "_female")) {
+        len -= 7;
+    }
+    static const char *const kStates[] = {
+        "open", "squint", "casual", "angry", "happy",
+        "mean", "cry", "laugh", "blink", "closed"
+    };
+    for (size_t i = 0; i < sizeof(kStates) / sizeof(kStates[0]); i++) {
+        if (ascii_ieq_n(raw, len, kStates[i])) {
+            if (out_norm && cap > 0) {
+                copy_cstr(kStates[i], out_norm, cap);
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool joint_from_str(pop_str_t s, PopAvatarJointId *out_id) {
     s = pop_str_trim(s);
     if (pop_str_eq(s, "body"))  { *out_id = POP_JOINT_BODY;  return true; }
@@ -604,7 +646,8 @@ static void set_part_if_present(const pop_xml_node_t *skin_node, const char *tag
         }
         return;
     }
-    if (pop_str_eq(val, "empty") || pop_str_eq(val, "none")) {
+    if (pop_str_eq(val, "empty") || pop_str_eq(val, "none") ||
+        (slot == POP_SLOT_HAIR && ascii_ieq_n(val.data, val.len, "bald"))) {
         look->parts[slot][0] = '\0';
         return;
     }
@@ -634,10 +677,28 @@ void pop_avatar_parse_skin_node(const pop_xml_node_t *skin_node, PopAvatarLook *
         es = pop_str_trim(pop_xml_child_text(skin_node, "eyesState"));
     }
     if (es.len > 0) {
-        copy_slice(es, out_look->eye_state, sizeof(out_look->eye_state));
+        char raw_es[32];
+        copy_slice(es, raw_es, sizeof(raw_es));
+        if (!normalize_eye_state_cstr(raw_es, out_look->eye_state, sizeof(out_look->eye_state))) {
+            copy_cstr(raw_es, out_look->eye_state, sizeof(out_look->eye_state));
+        }
     }
 
-    set_part_if_present(skin_node, "eyes",      out_look, POP_SLOT_EYES);
+    const pop_xml_node_t *eyes_node = pop_xml_find_child(skin_node, "eyes");
+    if (eyes_node) {
+        pop_str_t ev = pop_str_trim(eyes_node->text);
+        if (ev.len > 0) {
+            char raw_ev[48];
+            copy_slice(ev, raw_ev, sizeof(raw_ev));
+            if (normalize_eye_state_cstr(raw_ev, out_look->eye_state, sizeof(out_look->eye_state))) {
+                if (!out_look->parts[POP_SLOT_EYES][0]) {
+                    copy_cstr("eyes", out_look->parts[POP_SLOT_EYES], sizeof(out_look->parts[0]));
+                }
+            } else {
+                set_part_if_present(skin_node, "eyes", out_look, POP_SLOT_EYES);
+            }
+        }
+    }
     set_part_if_present(skin_node, "mouth",     out_look, POP_SLOT_MOUTH);
     set_part_if_present(skin_node, "marks",     out_look, POP_SLOT_MARKS);
     set_part_if_present(skin_node, "facial",    out_look, POP_SLOT_FACIAL);
@@ -748,7 +809,11 @@ bool pop_avatar_parse_look_string(const char *look_str, PopAvatarLook *out_look)
                         pop_str_eq(tok, "hypnotized")) {
                         copy_slice(tok, out_look->parts[POP_SLOT_EYES], sizeof(out_look->parts[0]));
                     } else {
-                        copy_slice(tok, out_look->eye_state, sizeof(out_look->eye_state));
+                        char raw_es[32];
+                        copy_slice(tok, raw_es, sizeof(raw_es));
+                        if (!normalize_eye_state_cstr(raw_es, out_look->eye_state, sizeof(out_look->eye_state))) {
+                            copy_cstr(raw_es, out_look->eye_state, sizeof(out_look->eye_state));
+                        }
                     }
                 }
                 break;
@@ -765,7 +830,7 @@ bool pop_avatar_parse_look_string(const char *look_str, PopAvatarLook *out_look)
                 else copy_slice(tok, out_look->parts[POP_SLOT_SHIRT], sizeof(out_look->parts[0]));
                 break;
             case 10:
-                if (empty) out_look->parts[POP_SLOT_HAIR][0] = '\0';
+                if (empty || ascii_ieq_n(tok.data, tok.len, "bald")) out_look->parts[POP_SLOT_HAIR][0] = '\0';
                 else copy_slice(tok, out_look->parts[POP_SLOT_HAIR], sizeof(out_look->parts[0]));
                 break;
             case 11:
@@ -867,8 +932,14 @@ static void emit_part_cmd(const PopAnimPose *pose, const PopAvatarLook *look,
         return;
     }
     const char *pname = look->parts[slot];
-    if (!pname[0]) {
+    if (!pname[0] ||
+        ascii_ieq_n(pname, strlen(pname), "empty") ||
+        ascii_ieq_n(pname, strlen(pname), "none") ||
+        (slot == POP_SLOT_HAIR && ascii_ieq_n(pname, strlen(pname), "bald"))) {
         return;
+    }
+    if (slot == POP_SLOT_EYES && normalize_eye_state_cstr(pname, NULL, 0)) {
+        pname = "eyes";
     }
 
     const PopJointTransform *jt = &pose->joints[joint];
