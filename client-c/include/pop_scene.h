@@ -54,6 +54,14 @@ typedef struct pop_npc {
     bool facing_left;
 } pop_npc_t;
 
+typedef struct pop_item {
+    pop_str_t id;
+    pop_str_t asset;
+    pop_str_t label;
+    float x;
+    float y;
+} pop_item_t;
+
 typedef struct pop_dialog_exchange {
     pop_str_t question;
     pop_str_t question_link;
@@ -111,6 +119,9 @@ typedef struct pop_scene {
 
     pop_npc_t *npcs;
     size_t npc_count;
+
+    pop_item_t *items;
+    size_t item_count;
 
     pop_dialog_entry_t *dialogs;
     size_t dialog_count;

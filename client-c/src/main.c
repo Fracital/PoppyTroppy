@@ -115,6 +115,22 @@ static int run_scene_check(pop_arena_t *arena, const char *path) {
         printf("    ... +%zu more NPC entries\n", scene.npc_count - 8);
     }
 
+    printf("  items (%zu):\n", scene.item_count);
+    for (size_t i = 0; i < scene.item_count; i++) {
+        const pop_item_t *I = &scene.items[i];
+        printf("    [%zu] ", i);
+        print_str(I->id);
+        fputs(" asset=", stdout);
+        print_str(I->asset);
+        printf(" @ (%.1f, %.1f)", I->x, I->y);
+        if (I->label.len > 0) {
+            fputs(" label=\"", stdout);
+            print_str(I->label);
+            putchar('"');
+        }
+        putchar('\n');
+    }
+
     /* Verify fixed 60 Hz sim under an uncapped 144 Hz render loop + a 500 ms stall. */
     pop_engine_t eng;
     pop_engine_init(&eng, &scene, 960.0f, 540.0f);

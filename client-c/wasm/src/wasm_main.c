@@ -219,8 +219,11 @@ typedef struct {
     int nearest_door;
     int hovered_door;
     int hovered_npc;
+    int nearest_item;
+    int hovered_item;
     int pending_interact_npc;
     int pending_interact_door;
+    int pending_interact_item;
 
     char events[POPC_MAX_EVENTS][64];
     size_t event_count;
@@ -241,6 +244,7 @@ typedef struct {
     float click_target_y;
 
     float walk_time;
+    int footstep_phase;
     float jump_time;
     bool spin_active;
     float spin_angle;
@@ -279,6 +283,12 @@ EM_JS(void, js_play_music, (const char *rel_path_ptr), {
 EM_JS(void, js_play_sfx, (const char *rel_path_ptr), {
     if (typeof window !== 'undefined' && typeof window.popcPlaySfx === 'function') {
         window.popcPlaySfx(UTF8ToString(rel_path_ptr));
+    }
+});
+
+EM_JS(void, js_play_sfx_vol, (const char *rel_path_ptr, float volume), {
+    if (typeof window !== 'undefined' && typeof window.popcPlaySfx === 'function') {
+        window.popcPlaySfx(UTF8ToString(rel_path_ptr), volume);
     }
 });
 
@@ -569,6 +579,98 @@ EM_JS(void, js_draw_quest_marker, (float sx, float sy, float bob_y), {
     ctx.strokeText('!', cx, cy + 1.5);
     ctx.fillStyle = '#ffffff';
     ctx.fillText('!', cx, cy + 1.5);
+
+    ctx.restore();
+});
+
+EM_JS(void, js_draw_item_pickup, (float sx, float sy, float bob_y, float phase, int hovered), {
+    if (typeof window === 'undefined') return;
+    var ctx = window.__popcCtx;
+    if (!ctx) return;
+
+    var cx = sx;
+    var cy = sy + bob_y;
+    var pulse = 0.5 + 0.5 * Math.sin(phase * 1.4);
+    var r = hovered ? 16.5 : 14.0;
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+    /* Ground shadow below bobbing collectible. */
+    ctx.fillStyle = 'rgba(10, 26, 48, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(cx, sy + 18, 12.5 - bob_y * 0.25, 3.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    /* Soft pulsing cyan-gold halo ring. */
+    var glowR = r + 7.0 + pulse * 4.5;
+    var halo = ctx.createRadialGradient(cx, cy, r * 0.4, cx, cy, glowR);
+    halo.addColorStop(0, hovered ? 'rgba(125, 249, 255, 0.65)' : 'rgba(56, 226, 255, 0.45)');
+    halo.addColorStop(0.55, 'rgba(255, 224, 102, 0.25)');
+    halo.addColorStop(1, 'rgba(56, 226, 255, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, cy, glowR, 0, Math.PI * 2);
+    ctx.fill();
+
+    /* Crisp faceted diamond emblem with white border and deep teal/amber outline. */
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r - 2);
+    ctx.lineTo(cx + r, cy);
+    ctx.lineTo(cx, cy + r + 2);
+    ctx.lineTo(cx - r, cy);
+    ctx.closePath();
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = hovered ? '#0d6efd' : '#8a4b00';
+    ctx.stroke();
+
+    var ir = r - 2.6;
+    var gemGrad = ctx.createLinearGradient(cx - ir, cy - ir, cx + ir, cy + ir);
+    gemGrad.addColorStop(0, '#fff7b0');
+    gemGrad.addColorStop(0.45, '#ffd426');
+    gemGrad.addColorStop(0.8, '#22d3ee');
+    gemGrad.addColorStop(1, '#0ea5e9');
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - ir - 1.5);
+    ctx.lineTo(cx + ir, cy);
+    ctx.lineTo(cx, cy + ir + 1.5);
+    ctx.lineTo(cx - ir, cy);
+    ctx.closePath();
+    ctx.fillStyle = gemGrad;
+    ctx.fill();
+
+    /* Inner top-left facet highlight. */
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - ir - 0.5);
+    ctx.lineTo(cx + ir * 0.45, cy - ir * 0.15);
+    ctx.lineTo(cx, cy + ir * 0.15);
+    ctx.lineTo(cx - ir * 0.65, cy);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
+    ctx.fill();
+
+    /* Two twinkling 4-point sparkles. */
+    for (var k = 0; k < 2; k++) {
+        var sp = phase * 1.8 + k * Math.PI;
+        var sa = 0.35 + 0.65 * Math.max(0, Math.sin(sp));
+        var ox = (k === 0 ? 1 : -1) * (r + 4.0);
+        var oy = (k === 0 ? -1 : 1) * (r * 0.55);
+        var sr = (3.5 + 2.5 * sa) * (hovered ? 1.15 : 1.0);
+        ctx.fillStyle = 'rgba(255, 255, 255, ' + sa.toFixed(2) + ')';
+        ctx.beginPath();
+        ctx.moveTo(cx + ox, cy + oy - sr);
+        ctx.lineTo(cx + ox + sr * 0.32, cy + oy - sr * 0.32);
+        ctx.lineTo(cx + ox + sr, cy + oy);
+        ctx.lineTo(cx + ox + sr * 0.32, cy + oy + sr * 0.32);
+        ctx.lineTo(cx + ox, cy + oy + sr);
+        ctx.lineTo(cx + ox - sr * 0.32, cy + oy + sr * 0.32);
+        ctx.lineTo(cx + ox - sr, cy + oy);
+        ctx.lineTo(cx + ox - sr * 0.32, cy + oy - sr * 0.32);
+        ctx.closePath();
+        ctx.fill();
+    }
 
     ctx.restore();
 });
@@ -1269,6 +1371,67 @@ static void record_event(const char *ev) {
     sync_quests_ui();
 }
 
+static bool is_item_collected(const pop_item_t *I) {
+    if (!I || I->id.len == 0) return true;
+    char id_buf[52];
+    copy_pop_str(I->id, id_buf, sizeof(id_buf));
+    char ev[64];
+    snprintf(ev, sizeof(ev), "gotItem_%s", id_buf);
+    return has_event(ev);
+}
+
+static void format_item_label(const pop_item_t *I, char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    if (I && I->id.len > 0) {
+        size_t w = 0;
+        char prev = '\0';
+        for (size_t i = 0; i < I->id.len && w + 2 < cap; i++) {
+            char c = I->id.data[i];
+            if (c == '_' || c == '-') {
+                if (w > 0 && out[w - 1] != ' ') {
+                    out[w++] = ' ';
+                }
+                prev = ' ';
+                continue;
+            }
+            if (c >= 'A' && c <= 'Z' && prev >= 'a' && prev <= 'z' && w > 0 && out[w - 1] != ' ') {
+                out[w++] = ' ';
+            }
+            out[w++] = (c >= 'a' && c <= 'z') ? (char)(c - ('a' - 'A')) : c;
+            prev = c;
+        }
+        out[w] = '\0';
+        if (w > 0) return;
+    }
+    if (I && I->label.len > 0) {
+        copy_pop_str(I->label, out, cap);
+        for (char *p = out; *p; p++) {
+            if (*p >= 'a' && *p <= 'z') {
+                *p = (char)(*p - ('a' - 'A'));
+            }
+        }
+        if (out[0]) return;
+    }
+    snprintf(out, cap, "EXAMINE");
+}
+
+static void collect_item(size_t idx) {
+    if (idx >= g.scene.item_count) return;
+    const pop_item_t *I = &g.scene.items[idx];
+    if (is_item_collected(I)) return;
+
+    char id_buf[52];
+    copy_pop_str(I->id, id_buf, sizeof(id_buf));
+    char ev[64];
+    snprintf(ev, sizeof(ev), "gotItem_%s", id_buf);
+    record_event(ev);
+    js_play_sfx("effects/get_gem_13.mp3");
+
+    if (g.hovered_item == (int)idx) g.hovered_item = -1;
+    if (g.nearest_item == (int)idx) g.nearest_item = -1;
+    if (g.pending_interact_item == (int)idx) g.pending_interact_item = -1;
+}
+
 static void dialog_close(void) {
     bool was_amelia = g.dialog.is_amelia_intro;
     memset(&g.dialog, 0, sizeof(g.dialog));
@@ -1328,6 +1491,7 @@ static void begin_scene_travel_with_spawn(const char *island, const char *scene_
     dialog_close();
     g.pending_interact_npc = -1;
     g.pending_interact_door = -1;
+    g.pending_interact_item = -1;
     g.menu_tray_open = false;
     g.has_pending_spawn = has_spawn;
     g.pending_spawn_x = sx;
@@ -1901,6 +2065,7 @@ static void activate_door(const popc_door_view_t *D) {
         sync_ui_dom();
         return;
     }
+    js_play_sfx("effects/door_knob_turn_open_01.mp3");
     begin_scene_travel_with_spawn(
         D->target_island, D->target_scene,
         D->has_dest_spawn, D->dest_x, D->dest_y,
@@ -2099,8 +2264,12 @@ int popc_init(int view_w, int view_h) {
     g.nearest_door = -1;
     g.hovered_door = -1;
     g.hovered_npc = -1;
+    g.nearest_item = -1;
+    g.hovered_item = -1;
     g.pending_interact_npc = -1;
     g.pending_interact_door = -1;
+    g.pending_interact_item = -1;
+    g.footstep_phase = 0;
     g.event_count = 0;
     memset(&g.dialog, 0, sizeof(g.dialog));
     g.dialog.entry_idx = -1;
@@ -2300,7 +2469,11 @@ int popc_load_bundle(const char *island, const char *scene_name,
     snap_camera_to_player();
     g.click_move_active = false;
     g.walk_time = 0.0f;
+    g.footstep_phase = 0;
     g.jump_time = 0.0f;
+    g.nearest_item = -1;
+    g.hovered_item = -1;
+    g.pending_interact_item = -1;
     g.spin_active = false;
     g.spin_angle = 0.0f;
     /* Stagger each NPC's initial animation phase so idle NPCs do not move in unison. */
@@ -2447,6 +2620,7 @@ void popc_scene_ready(void) {
     g.menu_tray_open = false;
     g.pending_interact_npc = -1;
     g.pending_interact_door = -1;
+    g.pending_interact_item = -1;
     snap_camera_to_player();
     sync_ui_dom();
     sync_quests_ui();
@@ -2829,6 +3003,7 @@ void popc_key(int key_code, int down) {
                 g.click_move_active = false;
                 g.pending_interact_npc = -1;
                 g.pending_interact_door = -1;
+                g.pending_interact_item = -1;
             }
             break;
         case 39:
@@ -2838,6 +3013,7 @@ void popc_key(int key_code, int down) {
                 g.click_move_active = false;
                 g.pending_interact_npc = -1;
                 g.pending_interact_door = -1;
+                g.pending_interact_item = -1;
             }
             break;
         case 38:
@@ -2855,7 +3031,10 @@ void popc_key(int key_code, int down) {
             break;
         case 69:
         case 13:
-            if (is_down && g.nearest_door >= 0 && g.doors[g.nearest_door].has_target) {
+            if (is_down && g.nearest_item >= 0 && (size_t)g.nearest_item < g.scene.item_count &&
+                !is_item_collected(&g.scene.items[g.nearest_item])) {
+                collect_item((size_t)g.nearest_item);
+            } else if (is_down && g.nearest_door >= 0 && g.doors[g.nearest_door].has_target) {
                 activate_door(&g.doors[g.nearest_door]);
             }
             break;
@@ -2875,17 +3054,29 @@ void popc_pointer(float canvas_x, float canvas_y, int event_type) {
     float world_x = canvas_x + g.render.camera_x;
     float world_y = canvas_y + g.render.camera_y;
 
-    g.hovered_door = -1;
-    for (size_t i = 0; i < g.door_count; i++) {
-        const popc_door_view_t *D = &g.doors[i];
-        if (door_contains_point(D, world_x, world_y)) {
-            g.hovered_door = (int)i;
+    g.hovered_item = -1;
+    for (size_t i = 0; i < g.scene.item_count; i++) {
+        const pop_item_t *I = &g.scene.items[i];
+        if (is_item_collected(I)) continue;
+        if (fabsf(world_x - I->x) <= 32.0f && fabsf(world_y - I->y) <= 36.0f) {
+            g.hovered_item = (int)i;
             break;
         }
     }
 
+    g.hovered_door = -1;
+    if (g.hovered_item < 0) {
+        for (size_t i = 0; i < g.door_count; i++) {
+            const popc_door_view_t *D = &g.doors[i];
+            if (door_contains_point(D, world_x, world_y)) {
+                g.hovered_door = (int)i;
+                break;
+            }
+        }
+    }
+
     g.hovered_npc = -1;
-    if (g.hovered_door < 0) {
+    if (g.hovered_item < 0 && g.hovered_door < 0) {
         for (size_t i = 0; i < g.render.npc_count && i < g.scene.npc_count; i++) {
             if (!is_npc_visible(&g.scene.npcs[i])) continue;
             if (fabsf(g.render.npc_x[i]) < 1.0f && fabsf(g.render.npc_y[i]) < 1.0f) continue;
@@ -2899,7 +3090,7 @@ void popc_pointer(float canvas_x, float canvas_y, int event_type) {
         }
     }
 
-    if (g.hovered_door >= 0 || g.hovered_npc >= 0) {
+    if (g.hovered_item >= 0 || g.hovered_door >= 0 || g.hovered_npc >= 0) {
         set_cursor_if_changed(POP_CURSOR_HAND);
     } else if (g.cursor_mode == POP_CURSOR_HAND || g.cursor_mode == POP_CURSOR_LOADING) {
         /* Release hand/loading override so js_update_nav_cursor owns the world cursor. */
@@ -2912,6 +3103,28 @@ void popc_pointer(float canvas_x, float canvas_y, int event_type) {
             if (!g.dialog.has_choices) {
                 dialog_advance();
                 push_word_balloon_to_dom(g.render.camera_x, g.render.camera_y);
+            }
+            return;
+        }
+
+        if (g.hovered_item >= 0 && (size_t)g.hovered_item < g.scene.item_count) {
+            size_t ii = (size_t)g.hovered_item;
+            const pop_item_t *I = &g.scene.items[ii];
+            float dx = g.eng.player.x - I->x;
+            float dy = (g.eng.player.y - 32.0f) - I->y;
+            if (sqrtf(dx * dx + dy * dy) <= 95.0f) {
+                g.eng.player.facing_left = (I->x < g.eng.player.x);
+                collect_item(ii);
+            } else {
+                g.pending_interact_item = g.hovered_item;
+                g.pending_interact_npc = -1;
+                g.pending_interact_door = -1;
+                g.click_move_active = true;
+                g.click_target_x = I->x;
+                g.click_target_y = I->y;
+                if (g.cursor_mode != POP_CURSOR_DEFAULT) {
+                    set_cursor_if_changed(POP_CURSOR_DEFAULT);
+                }
             }
             return;
         }
@@ -2931,6 +3144,7 @@ void popc_pointer(float canvas_x, float canvas_y, int event_type) {
             } else {
                 g.pending_interact_npc = g.hovered_npc;
                 g.pending_interact_door = -1;
+                g.pending_interact_item = -1;
                 g.click_move_active = true;
                 g.click_target_x = nx + (g.eng.player.x < nx ? -62.0f : 62.0f);
                 g.click_target_y = ny;
@@ -2949,6 +3163,7 @@ void popc_pointer(float canvas_x, float canvas_y, int event_type) {
             } else {
                 g.pending_interact_door = g.hovered_door;
                 g.pending_interact_npc = -1;
+                g.pending_interact_item = -1;
                 g.click_move_active = true;
                 g.click_target_x = D->x;
                 g.click_target_y = D->y;
@@ -2961,6 +3176,7 @@ void popc_pointer(float canvas_x, float canvas_y, int event_type) {
 
         g.pending_interact_npc = -1;
         g.pending_interact_door = -1;
+        g.pending_interact_item = -1;
         g.pointer_down = true;
         g.click_move_active = true;
         g.click_target_x = world_x;
@@ -3330,11 +3546,24 @@ void popc_frame(double raw_dt) {
                     if (anim_scale < 0.55f) anim_scale = 0.55f;
                     if (anim_scale > 1.85f) anim_scale = 1.85f;
                     g.walk_time += (float)(POP_FIXED_DT * (double)ticks) * anim_scale;
+                    int step_idx = (int)(g.walk_time / 0.28f);
+                    if (step_idx > g.footstep_phase) {
+                        g.footstep_phase = step_idx;
+                        if (!g.in_water) {
+                            js_play_sfx_vol(
+                                (step_idx & 1) ? "effects/fs_concrete_02.mp3" : "effects/fs_concrete_04.mp3",
+                                0.34f
+                            );
+                        }
+                    }
                 } else {
                     g.walk_time = 0.0f;
+                    g.footstep_phase = 0;
                 }
             } else {
                 g.jump_time += (float)(POP_FIXED_DT * (double)ticks);
+                g.walk_time = 0.0f;
+                g.footstep_phase = 0;
             }
         }
         rem -= slice;
@@ -3369,6 +3598,22 @@ void popc_frame(double raw_dt) {
             activate_door(D);
             return;
         }
+    } else if (!g.dialog.active && g.pending_interact_item >= 0 &&
+               (size_t)g.pending_interact_item < g.scene.item_count) {
+        size_t ii = (size_t)g.pending_interact_item;
+        const pop_item_t *I = &g.scene.items[ii];
+        if (is_item_collected(I)) {
+            g.pending_interact_item = -1;
+        } else {
+            float dx = g.eng.player.x - I->x;
+            float dy = (g.eng.player.y - 32.0f) - I->y;
+            if (sqrtf(dx * dx + dy * dy) <= 95.0f) {
+                g.pending_interact_item = -1;
+                g.click_move_active = false;
+                g.eng.player.facing_left = (I->x < g.eng.player.x);
+                collect_item(ii);
+            }
+        }
     }
 
     float cam_x = g.render.camera_x;
@@ -3384,10 +3629,39 @@ void popc_frame(double raw_dt) {
         }
     }
 
+    g.nearest_item = -1;
+    float best_item_dist = 95.0f;
+    for (size_t i = 0; i < g.scene.item_count; i++) {
+        const pop_item_t *I = &g.scene.items[i];
+        if (is_item_collected(I)) continue;
+        float dx = g.render.player_x - I->x;
+        float dy = (g.render.player_y - 32.0f) - I->y;
+        float dist = sqrtf(dx * dx + dy * dy);
+        if (dist < best_item_dist) {
+            best_item_dist = dist;
+            g.nearest_item = (int)i;
+        }
+    }
+
     js_begin_frame(g.view_w, g.view_h);
 
     /* Real Poptropica GAF scene layers behind characters (in scene.xml layer order). */
     draw_scene_layers_pass(false, cam_x, cam_y);
+
+    /* Uncollected scene <items> collectibles rendered with bobbing gem marker + sparkle. */
+    for (size_t i = 0; i < g.scene.item_count; i++) {
+        const pop_item_t *I = &g.scene.items[i];
+        if (is_item_collected(I)) continue;
+        float sx = I->x - cam_x;
+        float sy = I->y - cam_y;
+        if (sx < -60.0f || sx > (float)g.view_w + 60.0f ||
+            sy < -60.0f || sy > (float)g.view_h + 60.0f) {
+            continue;
+        }
+        float phase = g.sim_elapsed * 3.4f + (float)i * 1.15f;
+        float bob = sinf(phase) * 5.0f;
+        js_draw_item_pickup(sx, sy, bob, phase, ((int)i == g.hovered_item) ? 1 : 0);
+    }
 
     /* Scene NPCs rendered with real Poptropica rig + GAF parts. */
     for (size_t i = 0; i < g.render.npc_count && i < g.scene.npc_count; i++) {
@@ -3465,9 +3739,16 @@ void popc_frame(double raw_dt) {
         );
     }
 
-    /* Contextual door sign only when hovering or standing at a door. */
-    int active_door = g.hovered_door >= 0 ? g.hovered_door : g.nearest_door;
-    if (!g.dialog.active && active_door >= 0 && (size_t)active_door < g.door_count) {
+    /* Contextual item or door sign only when hovering or standing near one. */
+    int active_item = (g.hovered_item >= 0) ? g.hovered_item : g.nearest_item;
+    int active_door = (g.hovered_door >= 0) ? g.hovered_door : g.nearest_door;
+    if (!g.dialog.active && active_item >= 0 && (size_t)active_item < g.scene.item_count &&
+        !is_item_collected(&g.scene.items[active_item])) {
+        const pop_item_t *I = &g.scene.items[active_item];
+        char ilabel[64];
+        format_item_label(I, ilabel, sizeof(ilabel));
+        js_draw_door_label(I->x - cam_x, (I->y - 34.0f) - cam_y, ilabel);
+    } else if (!g.dialog.active && active_door >= 0 && (size_t)active_door < g.door_count) {
         const popc_door_view_t *D = &g.doors[active_door];
         float label_world_y = D->has_bounds ? D->top : (D->y - 102.0f);
         js_draw_door_label(D->x - cam_x, label_world_y - cam_y, D->label);
@@ -3485,7 +3766,7 @@ void popc_frame(double raw_dt) {
         float dist_scale = fminf(7.0f, sqrtf(d * d + c * c) / 100.0f);
         int nav_mode = 1;
         if (g.active_modal != 0 || g.dialog.active ||
-            g.hovered_door >= 0 || g.hovered_npc >= 0 ||
+            g.hovered_item >= 0 || g.hovered_door >= 0 || g.hovered_npc >= 0 ||
             (fabsf(d) < offset * 0.25f && fabsf(c) <= offset)) {
             nav_mode = 0;
         } else if (c < -offset) {

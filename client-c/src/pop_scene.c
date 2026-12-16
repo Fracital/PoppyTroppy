@@ -279,6 +279,38 @@ static void parse_npcs_node(pop_arena_t *arena, const pop_xml_node_t *npcs_node,
     scene->npc_count = i;
 }
 
+static void parse_items_node(pop_arena_t *arena, const pop_xml_node_t *items_node, pop_scene_t *scene) {
+    size_t n = count_children_named(items_node, "item");
+    if (n == 0) {
+        return;
+    }
+    pop_item_t *items = (pop_item_t *)pop_arena_alloc(arena, n * sizeof(pop_item_t), sizeof(void *));
+    if (!items) {
+        return;
+    }
+    memset(items, 0, n * sizeof(pop_item_t));
+    size_t i = 0;
+    for (const pop_xml_node_t *ch = items_node->first_child; ch && i < n; ch = ch->next_sibling) {
+        if (!pop_str_eq(ch->tag, "item")) {
+            continue;
+        }
+        pop_item_t *I = &items[i++];
+        I->id = pop_xml_child_text(ch, "id");
+        if (I->id.len == 0) {
+            pop_xml_get_attr(ch, "id", &I->id);
+        }
+        I->asset = pop_xml_child_text(ch, "asset");
+        pop_str_to_f32(pop_xml_child_text(ch, "x"), &I->x);
+        pop_str_to_f32(pop_xml_child_text(ch, "y"), &I->y);
+        const pop_xml_node_t *lbl = pop_xml_find_child(ch, "label");
+        if (lbl) {
+            I->label = pop_xml_child_text(lbl, "text");
+        }
+    }
+    scene->items = items;
+    scene->item_count = i;
+}
+
 static void parse_dialogs_node(pop_arena_t *arena, const pop_xml_node_t *dialogs_node, pop_scene_t *scene) {
     size_t total = 0;
     for (const pop_xml_node_t *ch = dialogs_node->first_child; ch; ch = ch->next_sibling) {
@@ -460,6 +492,11 @@ bool pop_scene_load_bundle(pop_arena_t *arena, const char *path, pop_scene_t *ou
             const pop_xml_node_t *nn = pop_xml_find_child(f, "npcs");
             if (nn) {
                 parse_npcs_node(arena, nn, out_scene);
+            }
+        } else if (pop_str_eq(fpath, "/items.xml")) {
+            const pop_xml_node_t *in = pop_xml_find_child(f, "items");
+            if (in) {
+                parse_items_node(arena, in, out_scene);
             }
         } else if (pop_str_eq(fpath, "/dialog.xml")) {
             const pop_xml_node_t *dn = pop_xml_find_child(f, "dialogs");

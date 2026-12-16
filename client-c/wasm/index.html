@@ -460,6 +460,9 @@
       display: none;
       align-items: center;
       justify-content: center;
+      padding: 16px;
+      overflow: hidden;
+      box-sizing: border-box;
       background: rgba(8, 16, 32, 0.52);
       backdrop-filter: blur(2px);
     }
@@ -557,16 +560,23 @@
     /* Exact "Save Your Account" / Login Modal */
     .pop-save-modal {
       position: relative;
-      width: min(440px, 92%);
+      box-sizing: border-box;
+      width: min(440px, calc(100% - 24px));
+      max-width: 100%;
+      max-height: calc(100% - 24px);
+      margin: auto;
       border-radius: 22px;
       border: 4px solid #FFFFFF;
       background: #FFFFFF;
       box-shadow: 0 16px 36px rgba(6, 30, 68, 0.48);
       overflow: visible;
+      display: flex;
+      flex-direction: column;
       font-family: 'BillyBold', 'Montserrat', sans-serif;
     }
 
     .pop-save-modal-header {
+      flex: none;
       padding: 18px 24px 30px;
       background: #FFFFFF;
       border-radius: 18px 18px 0 0;
@@ -620,6 +630,9 @@
     }
 
     .pop-save-modal-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
       padding: 28px 28px 20px;
       border-radius: 0 0 18px 18px;
       background: linear-gradient(180deg, #4AB8FF 0%, #2396F3 58%, #1577D6 100%);
@@ -1286,10 +1299,68 @@
       color: #15803D;
     }
 
+    .pop-backpack-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 10px;
+      width: 100%;
+    }
+
+    .pop-backpack-card {
+      box-sizing: border-box;
+      min-width: 0;
+      border-radius: 14px;
+      border: 2.5px solid #9EC9F7;
+      background: linear-gradient(180deg, #F6FBFF 0%, #E7F3FF 100%);
+      padding: 10px 10px 9px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      text-align: center;
+      box-shadow: 0 2px 6px rgba(14, 75, 148, 0.12);
+    }
+
+    .pop-backpack-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      border: 2px solid #1C8CF8;
+      background: linear-gradient(180deg, #FFFFFF 0%, #DBEAFE 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #0E58B8;
+      box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.9);
+    }
+
+    .pop-backpack-name {
+      font-family: 'CreativeBlock BB', 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 14px;
+      line-height: 1.2;
+      color: #123B72;
+      word-break: break-word;
+    }
+
+    .pop-backpack-badge {
+      padding: 2px 9px;
+      border-radius: 999px;
+      border: 1.5px solid #2F9E44;
+      background: #DCFCE7;
+      color: #15803D;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+    }
+
     /* Exact 5-Page Parchment Map Modal */
     .pop-map-card {
       position: relative;
-      width: min(820px, 94%);
+      box-sizing: border-box;
+      width: min(820px, calc(100% - 24px));
+      max-width: 100%;
+      max-height: calc(100% - 24px);
+      margin: auto;
       border-radius: 18px;
       border: 4px solid #163B6B;
       background: #E8D5A8;
@@ -1301,6 +1372,7 @@
 
     .pop-map-header {
       position: relative;
+      flex: none;
       height: 76px;
       background: repeating-conic-gradient(from -5deg at 50% 110%, #44BCFF 0deg 10deg, #1E98F2 10deg 20deg);
       display: flex;
@@ -1368,11 +1440,13 @@
 
     .pop-map-body {
       position: relative;
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
       background: linear-gradient(180deg, #EFE0BA 0%, #E8D5A8 52%, #DEC792 100%);
       border-top: 3px dashed #B9975B;
       border-bottom: 3px dashed #B9975B;
       padding: 18px 64px 14px;
-      min-height: 360px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -1538,6 +1612,7 @@
     }
 
     .pop-map-footer {
+      flex: none;
       background: #1368CE;
       padding: 10px 16px;
       display: flex;
@@ -1583,7 +1658,11 @@
 
     .pop-map-info-card {
       position: relative;
-      width: min(520px, 96%);
+      box-sizing: border-box;
+      width: min(520px, calc(100% - 16px));
+      max-width: 100%;
+      max-height: 100%;
+      margin: auto;
       border-radius: 18px;
       border: 4px solid #163B6B;
       background: linear-gradient(180deg, #FFFDF4 0%, #F4E6C1 100%);
@@ -1595,6 +1674,7 @@
 
     .pop-map-info-head {
       position: relative;
+      flex: none;
       padding: 12px 46px 12px 18px;
       background: linear-gradient(180deg, #4AB8FF 0%, #1C8CF8 55%, #0E6FD8 100%);
       border-bottom: 3px solid #163B6B;
@@ -1619,6 +1699,9 @@
     }
 
     .pop-map-info-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
       padding: 18px 20px;
       display: flex;
       gap: 16px;
@@ -1730,6 +1813,7 @@
     }
 
     .pop-map-info-foot {
+      flex: none;
       padding: 12px 18px 16px;
       display: flex;
       align-items: center;
@@ -1741,8 +1825,11 @@
     /* Authentic Poptropica Blue-Bezel Modal Shell (Store / Quests / Costumizer / Friends / Settings) */
     .pop-shell-card {
       position: relative;
-      width: min(760px, 94%);
-      max-height: 88%;
+      box-sizing: border-box;
+      width: min(760px, calc(100% - 24px));
+      max-width: 100%;
+      max-height: calc(100% - 24px);
+      margin: auto;
       border-radius: 18px;
       border: 4px solid #163B6B;
       background: #E8F4FF;
@@ -1754,7 +1841,7 @@
     }
 
     .pop-shell-card.is-compact {
-      width: min(560px, 94%);
+      width: min(560px, calc(100% - 24px));
     }
 
     .pop-shell-header {
@@ -1844,7 +1931,8 @@
       background: #FFFFFF;
       padding: 14px 16px;
       overflow-y: auto;
-      min-height: 240px;
+      overflow-x: hidden;
+      min-height: 0;
     }
 
     .pop-shell-footer {
@@ -1903,17 +1991,14 @@
 
     .pop-store-grid {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
       gap: 10px;
-    }
-
-    @media (max-width: 700px) {
-      .pop-store-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
+      width: 100%;
     }
 
     .pop-store-card {
+      box-sizing: border-box;
+      min-width: 0;
       border-radius: 14px;
       border: 2.5px solid #9EC9F7;
       background: linear-gradient(180deg, #F6FBFF 0%, #E7F3FF 100%);
@@ -2064,7 +2149,11 @@
     /* Daily Bonus Popup Modal */
     .pop-daily-card {
       position: relative;
-      width: min(640px, 94%);
+      box-sizing: border-box;
+      width: min(640px, calc(100% - 24px));
+      max-width: 100%;
+      max-height: calc(100% - 24px);
+      margin: auto;
       border-radius: 20px;
       border: 4px solid #163B6B;
       background: #F0F8FF;
@@ -2077,6 +2166,7 @@
 
     .pop-daily-header {
       position: relative;
+      flex: none;
       padding: 18px 54px 16px 20px;
       background: repeating-conic-gradient(from -6deg at 50% 115%, #4AC0FF 0deg 10deg, #1E98F2 10deg 20deg);
       border-bottom: 3px solid #163B6B;
@@ -2106,6 +2196,9 @@
     }
 
     .pop-daily-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
       padding: 16px 18px 18px;
       background: linear-gradient(180deg, #FFFFFF 0%, #EAF5FF 100%);
       display: flex;
@@ -2247,11 +2340,15 @@
       gap: 14px;
       align-items: stretch;
       min-width: 0;
+      width: 100%;
+      box-sizing: border-box;
     }
 
     .pop-costume-preview {
       position: relative;
-      flex: 0 0 224px;
+      box-sizing: border-box;
+      flex: 0 0 220px;
+      max-width: 100%;
       min-height: 292px;
       border-radius: 14px;
       border: 3px solid #0E3F7A;
@@ -2375,29 +2472,36 @@
 
     .pop-outfit-btn {
       appearance: none;
-      padding: 10px 10px;
-      border-radius: 12px;
-      border: 2.5px solid #9EC9F7;
-      background: #F4FAFF;
-      color: #123B72;
+      box-sizing: border-box;
+      min-width: 0;
+      padding: 9px 12px;
+      border-radius: 999px;
+      border: 2px solid #1C8CF8;
+      background: linear-gradient(180deg, #FFFFFF 0%, #E7F4FF 100%);
+      box-shadow: 0 2px 0 rgba(22, 59, 107, 0.16);
+      color: #0E4B94;
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 9px;
       text-align: left;
       font-family: 'BillyBold', 'Montserrat', sans-serif;
       font-size: 13px;
-      transition: transform 90ms ease, border-color 90ms ease;
+      font-weight: 700;
+      transition: transform 90ms ease, border-color 90ms ease, background 90ms ease;
     }
 
     .pop-outfit-btn:hover {
-      border-color: #1C8CF8;
+      border-color: #0E4B94;
+      background: linear-gradient(180deg, #F0F9FF 0%, #D0EBFF 100%);
       transform: translateY(-1px);
     }
 
     .pop-outfit-btn.is-active {
-      border-color: #2F9E44;
-      background: #EBFBEE;
-      box-shadow: 0 0 0 2px rgba(47, 158, 68, 0.22);
+      border-color: #0E4B94;
+      background: linear-gradient(180deg, #4AB8FF 0%, #1C8CF8 55%, #0A62D0 100%);
+      color: #FFFFFF;
+      text-shadow: 0 1px 0 rgba(10, 42, 92, 0.65);
+      box-shadow: 0 0 0 2px #93C5FD, inset 0 2px 0 rgba(255, 255, 255, 0.35);
     }
 
     .pop-outfit-swatches {
@@ -2459,24 +2563,32 @@
 
     .pop-part-pill {
       appearance: none;
-      min-width: 42px;
-      padding: 6px 10px;
-      border-radius: 10px;
-      border: 2px solid #9EC9F7;
-      background: #F4FAFF;
-      color: #123B72;
+      box-sizing: border-box;
+      min-width: 58px;
+      padding: 6px 13px;
+      border-radius: 999px;
+      border: 2px solid #1C8CF8;
+      background: linear-gradient(180deg, #FFFFFF 0%, #E7F4FF 100%);
+      box-shadow: 0 2px 0 rgba(22, 59, 107, 0.16);
+      color: #0E4B94;
       font-family: 'BillyBold', 'Montserrat', sans-serif;
       font-size: 13px;
+      font-weight: 700;
+      transition: transform 90ms ease, border-color 90ms ease, background 90ms ease;
     }
 
     .pop-part-pill:hover {
-      border-color: #1C8CF8;
+      border-color: #0E4B94;
+      background: linear-gradient(180deg, #F0F9FF 0%, #D0EBFF 100%);
+      transform: translateY(-1px);
     }
 
     .pop-part-pill.is-active {
-      border-color: #2F9E44;
-      background: #2F9E44;
+      border-color: #0E4B94;
+      background: linear-gradient(180deg, #4AB8FF 0%, #1C8CF8 55%, #0A62D0 100%);
       color: #FFFFFF;
+      text-shadow: 0 1px 0 rgba(10, 42, 92, 0.65);
+      box-shadow: 0 0 0 2px #93C5FD, inset 0 2px 0 rgba(255, 255, 255, 0.35);
     }
 
     /* Friends & Settings Specifics */
@@ -3227,7 +3339,7 @@
     </svg>
   </div>
 
-  <script src="popc.js?v=20261216b"></script>
+  <script src="popc.js?v=20261216c"></script>
   <script>
     (function () {
       'use strict';
@@ -4914,6 +5026,42 @@
 
       var lastQuestState = { island: 'hub', scene: 'homeHub', amelia_done: 0, events: [] };
       var activeQuestTab = 'quests';
+      var seenGotItems = new Set();
+
+      function formatTitleCase(raw) {
+        var str = String(raw || '').trim();
+        if (!str) return '';
+        str = str
+          .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+          .replace(/[_\-]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        return str.split(' ').map(function (w) {
+          if (!w) return '';
+          return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+        }).join(' ');
+      }
+
+      function formatItemName(rawId) {
+        var clean = String(rawId || '').replace(/^gotItem_/i, '').trim();
+        return formatTitleCase(clean) || 'Item';
+      }
+
+      function formatCostumeLabel(raw, kind) {
+        var s = String(raw || '').trim();
+        var lower = s.toLowerCase();
+        if (!s || lower === 'empty' || lower === 'none') {
+          return kind === 'outfit' ? 'Poptropican' : 'None';
+        }
+        if (/^\d+$/.test(s)) {
+          return 'Style ' + s;
+        }
+        var stripped = s.replace(/^(?:store|limited|npc|ad|promo|quickpick|qp)_+/i, '');
+        if (/^\d+$/.test(stripped)) {
+          return 'Style ' + stripped;
+        }
+        return formatTitleCase(stripped || s);
+      }
 
       window.popcSyncQuests = function (jsonStr) {
         try { lastQuestState = JSON.parse(jsonStr); } catch (_) {}
@@ -4921,6 +5069,23 @@
           currentIslandId = lastQuestState.island;
           currentSceneId = lastQuestState.scene || currentSceneId;
           visitedIslands.add(lastQuestState.island);
+        }
+        var evs = (lastQuestState && Array.isArray(lastQuestState.events)) ? lastQuestState.events : [];
+        var newlyPicked = [];
+        for (var i = 0; i < evs.length; i++) {
+          var ev = String(evs[i] || '');
+          var m = /^gotItem_(.+)$/i.exec(ev);
+          if (m && m[1]) {
+            var itemKey = m[1].trim();
+            if (itemKey && !seenGotItems.has(itemKey)) {
+              seenGotItems.add(itemKey);
+              newlyPicked.push(itemKey);
+            }
+          }
+        }
+        if (newlyPicked.length > 0) {
+          var latestName = formatItemName(newlyPicked[newlyPicked.length - 1]);
+          showSceneToast('Picked up ' + latestName + '!');
         }
         renderQuestsAndBackpack();
         if (isMapModalVisible()) {
@@ -5010,7 +5175,10 @@
                 if (!it || !it.id) continue;
                 var id = String(it.id);
                 if (byId[id]) continue;
-                var cleanName = String(it.name || ('Item ' + id)).replace(/_/g, ' ');
+                var rawStoreName = String(it.name || ('Item ' + id));
+                var cleanName = /_/.test(rawStoreName)
+                  ? formatCostumeLabel(rawStoreName, 'outfit')
+                  : rawStoreName;
                 var item = {
                   id: id,
                   name: cleanName,
@@ -5323,20 +5491,39 @@
       var questsTabPurchased = document.getElementById('popQuestsTabPurchased');
 
       function renderQuestsAndBackpack() {
-        var islInfo = ISLAND_BY_ID[lastQuestState.island] || { name: lastQuestState.island || 'Home' };
+        var islInfo = ISLAND_BY_ID[lastQuestState.island] || { name: formatTitleCase(lastQuestState.island || 'Home') };
+        var evs = Array.isArray(lastQuestState.events) ? lastQuestState.events : [];
+        var sceneItemKeys = [];
+        var sceneItemSeen = new Set();
+        for (var eIdx = 0; eIdx < evs.length; eIdx++) {
+          var evStr = String(evs[eIdx] || '');
+          var gm = /^gotItem_(.+)$/i.exec(evStr);
+          if (gm && gm[1]) {
+            var gKey = gm[1].trim();
+            if (gKey && !sceneItemSeen.has(gKey)) {
+              sceneItemSeen.add(gKey);
+              sceneItemKeys.push(gKey);
+            }
+          }
+        }
+
         if (questsTabQuests) {
+          var sceneLabel = formatTitleCase(lastQuestState.scene || 'homeHub');
           var qHtml = '';
-          qHtml += '<div class="pop-quest-row"><span>Active Island: ' + escapeHtml(islInfo.name) + ' (' + escapeHtml(lastQuestState.scene || 'homeHub') + ')</span>' +
+          qHtml += '<div class="pop-quest-row"><span>Active Island: ' + escapeHtml(islInfo.name) + ' (' + escapeHtml(sceneLabel) + ')</span>' +
             '<span class="pop-quest-badge">ACTIVE</span></div>';
           qHtml += '<div class="pop-quest-row"><span>Home Island: Talk to Amelia</span>' +
             '<span class="pop-quest-badge ' + (lastQuestState.amelia_done ? 'is-done' : '') + '">' +
             (lastQuestState.amelia_done ? 'COMPLETE' : 'IN PROGRESS') + '</span></div>';
-          var evs = Array.isArray(lastQuestState.events) ? lastQuestState.events : [];
           for (var i = 0; i < evs.length; i++) {
-            var ev = String(evs[i]);
-            if (ev === 'talk_amelia' || ev === 'talk_amelia_done') continue;
+            var ev = String(evs[i] || '');
+            if (!ev || ev === 'talk_amelia' || ev === 'talk_amelia_done') continue;
+            var itemMatch = /^gotItem_(.+)$/i.exec(ev);
+            var evLabel = itemMatch
+              ? ('Collected ' + formatItemName(itemMatch[1]))
+              : formatTitleCase(ev);
             qHtml += '<div class="pop-quest-row"><span>' +
-              escapeHtml(ev.replace(/_/g, ' ')) +
+              escapeHtml(evLabel) +
               '</span><span class="pop-quest-badge is-done">DONE</span></div>';
           }
           questsTabQuests.innerHTML = qHtml;
@@ -5347,12 +5534,40 @@
         var storeItems = ownedArr.filter(function (id) { return !!storeCatalogById[id]; });
 
         if (questsTabBackpack) {
-          if (questItems.length === 0) {
+          if (sceneItemKeys.length === 0 && questItems.length === 0) {
             questsTabBackpack.innerHTML = '<div class="pop-empty-state">No island quest items collected yet. Talk to island characters and pick up clues to fill your backpack.</div>';
           } else {
-            questsTabBackpack.innerHTML = questItems.map(function (id) {
-              return '<div class="pop-quest-row"><span>Item #' + escapeHtml(id) + '</span><span class="pop-quest-badge is-done">COLLECTED</span></div>';
-            }).join('');
+            var itemCards = sceneItemKeys.map(function (key) {
+              var label = formatItemName(key);
+              return '<div class="pop-backpack-card">' +
+                '<div class="pop-backpack-icon" aria-hidden="true">' +
+                  '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
+                    '<path d="M9 6V4.5A2.5 2.5 0 0 1 11.5 2h1A2.5 2.5 0 0 1 15 4.5V6" />' +
+                    '<rect x="4" y="6" width="16" height="14" rx="4" fill="#DBEAFE" />' +
+                    '<path d="M8 12h8" />' +
+                  '</svg>' +
+                '</div>' +
+                '<div class="pop-backpack-name">' + escapeHtml(label) + '</div>' +
+                '<span class="pop-backpack-badge">COLLECTED</span>' +
+              '</div>';
+            });
+            questItems.forEach(function (id) {
+              var label = /^\d+$/.test(id) ? ('Quest Item ' + id) : formatItemName(id);
+              itemCards.push(
+                '<div class="pop-backpack-card">' +
+                  '<div class="pop-backpack-icon" aria-hidden="true">' +
+                    '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
+                      '<path d="M9 6V4.5A2.5 2.5 0 0 1 11.5 2h1A2.5 2.5 0 0 1 15 4.5V6" />' +
+                      '<rect x="4" y="6" width="16" height="14" rx="4" fill="#DBEAFE" />' +
+                      '<path d="M8 12h8" />' +
+                    '</svg>' +
+                  '</div>' +
+                  '<div class="pop-backpack-name">' + escapeHtml(label) + '</div>' +
+                  '<span class="pop-backpack-badge">COLLECTED</span>' +
+                '</div>'
+              );
+            });
+            questsTabBackpack.innerHTML = '<div class="pop-backpack-grid">' + itemCards.join('') + '</div>';
           }
         }
 
@@ -5362,7 +5577,7 @@
           } else {
             questsTabPurchased.innerHTML = storeItems.map(function (id) {
               var item = storeCatalogById[id];
-              return '<div class="pop-quest-row"><span>' + escapeHtml(item ? item.name : ('Store Item #' + id)) + '</span>' +
+              return '<div class="pop-quest-row"><span>' + escapeHtml(item ? item.name : ('Store Item ' + id)) + '</span>' +
                 '<span class="pop-quest-badge is-done">OWNED</span></div>';
             }).join('');
           }
@@ -5541,7 +5756,7 @@
 
       function renderCostumePreview(look, animate) {
         if (!look) return;
-        var lookTitle = look.id || 'Poptropican';
+        var lookTitle = formatCostumeLabel(look.id, 'outfit');
         if (costumeHeaderName) costumeHeaderName.textContent = lookTitle;
         if (costumePreviewName) costumePreviewName.textContent = lookTitle;
         if (costumePreviewStage && animate) {
@@ -5582,12 +5797,13 @@
           var qps = Array.isArray(look.quickpicks) ? look.quickpicks : [];
           costumeTabOutfits.innerHTML = '<div class="pop-costume-grid">' + qps.map(function (qp) {
             var active = (qp.id === look.id) ? ' is-active' : '';
+            var label = formatCostumeLabel(qp.id, 'outfit');
             return '<button type="button" class="pop-outfit-btn' + active + '" data-outfit-idx="' + qp.idx + '" data-pop-clickable="1">' +
               '<span class="pop-outfit-swatches">' +
                 '<span class="pop-outfit-dot" style="background:' + hexColor(qp.skinColor) + '"></span>' +
                 '<span class="pop-outfit-dot" style="background:' + hexColor(qp.hairColor) + '"></span>' +
               '</span>' +
-              '<span>' + escapeHtml(qp.id) + '</span>' +
+              '<span>' + escapeHtml(label) + '</span>' +
             '</button>';
           }).join('') + '</div>';
         }
@@ -5611,7 +5827,7 @@
             '<div class="pop-part-section-label">Hair Style</div>' +
             '<div class="pop-part-pills">' + POP_HAIR_STYLES.map(function (id) {
               var active = (String(look.hair) === id) ? ' is-active' : '';
-              return '<button type="button" class="pop-part-pill' + active + '" data-part-slot="hair" data-part-id="' + id + '" data-pop-clickable="1">#' + id + '</button>';
+              return '<button type="button" class="pop-part-pill' + active + '" data-part-slot="hair" data-part-id="' + id + '" data-pop-clickable="1">' + escapeHtml(formatCostumeLabel(id, 'part')) + '</button>';
             }).join('') + '</div>';
         }
 
@@ -5620,8 +5836,8 @@
             return '<div class="pop-part-section-label">' + label + '</div>' +
               '<div class="pop-part-pills">' + ids.map(function (id) {
                 var active = (String(curVal || '') === id) ? ' is-active' : '';
-                var text = id === 'empty' ? 'None' : ('#' + id);
-                return '<button type="button" class="pop-part-pill' + active + '" data-part-slot="' + slot + '" data-part-id="' + id + '" data-pop-clickable="1">' + text + '</button>';
+                var text = formatCostumeLabel(id, 'part');
+                return '<button type="button" class="pop-part-pill' + active + '" data-part-slot="' + slot + '" data-part-id="' + id + '" data-pop-clickable="1">' + escapeHtml(text) + '</button>';
               }).join('') + '</div>';
           }
           costumeTabStyle.innerHTML =
@@ -5891,6 +6107,7 @@
           dailyLastClaimTs = 0;
           dailyClaimedToday = false;
           ownedItemIds.clear();
+          seenGotItems.clear();
           friendsList = [];
           closeDailyBonusModal();
           syncAccountHudUi();
@@ -6079,7 +6296,7 @@
         window.requestAnimationFrame(rafLoop);
       }
 
-      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261216b'; } })]).then(function (results) {
+      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261216c'; } })]).then(function (results) {
         mod = results[1];
         cInit = mod.cwrap('popc_init', 'number', ['number', 'number']);
         cResize = mod.cwrap('popc_resize', null, ['number', 'number']);
