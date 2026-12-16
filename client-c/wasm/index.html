@@ -2332,6 +2332,100 @@
       text-shadow: none;
     }
 
+    /* Award Item Popup (e.g. Adventurer Outfit item 3767) */
+    .pop-award-card {
+      position: relative;
+      box-sizing: border-box;
+      width: min(440px, calc(100% - 24px));
+      max-width: 100%;
+      max-height: calc(100% - 24px);
+      margin: auto;
+      border-radius: 22px;
+      border: 4px solid #163B6B;
+      background: #FFFFFF;
+      box-shadow: 0 18px 42px rgba(6, 26, 58, 0.58);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      color: #163B6B;
+    }
+
+    .pop-award-header {
+      position: relative;
+      flex: none;
+      padding: 18px 50px 16px 20px;
+      background: repeating-conic-gradient(from -6deg at 50% 115%, #4AC0FF 0deg 10deg, #1E98F2 10deg 20deg);
+      border-bottom: 3px solid #163B6B;
+      text-align: center;
+      overflow: hidden;
+    }
+
+    .pop-award-title {
+      position: relative;
+      z-index: 2;
+      margin: 0;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 24px;
+      line-height: 1.15;
+      letter-spacing: 0.03em;
+      color: #FFFFFF;
+      text-shadow: 0 3px 0 #0E4B94;
+    }
+
+    .pop-award-body {
+      padding: 20px 22px 22px;
+      background: linear-gradient(180deg, #FFFFFF 0%, #EDF6FF 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      text-align: center;
+    }
+
+    .pop-award-art-frame {
+      width: 220px;
+      height: 220px;
+      border-radius: 18px;
+      border: 3px solid #9EC9F7;
+      background: radial-gradient(circle at 50% 45%, #FFFFFF 0%, #DFF1FF 100%);
+      box-shadow: inset 0 2px 8px rgba(14, 75, 148, 0.12), 0 6px 14px rgba(10, 42, 92, 0.14);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px;
+      box-sizing: border-box;
+    }
+
+    .pop-award-art {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+
+    .pop-award-desc {
+      margin: 0;
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 14px;
+      color: #163B6B;
+      line-height: 1.35;
+    }
+
+    .pop-award-actions {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-top: 2px;
+    }
+
+    .pop-award-btn {
+      min-width: 132px;
+      padding-left: 22px;
+      padding-right: 22px;
+    }
+
     /* Costumizer Modal Specifics (matching customization.zip dressing-room mirror & podium) */
     .pop-costume-layout {
       display: flex;
@@ -3300,6 +3394,36 @@
           </div>
         </div>
       </div>
+
+      <!-- Award Item Popup (e.g. Adventurer Outfit item 3767) -->
+      <div id="popAwardModal" class="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Item Awarded">
+        <div class="pop-award-card">
+          <div class="pop-award-header">
+            <svg class="pop-map-header-clouds" viewBox="0 0 640 86" preserveAspectRatio="none" aria-hidden="true">
+              <g fill="#FFFFFF" opacity="0.88">
+                <circle cx="34" cy="76" r="26" />
+                <circle cx="72" cy="66" r="30" />
+                <circle cx="110" cy="78" r="22" />
+                <circle cx="530" cy="78" r="22" />
+                <circle cx="568" cy="66" r="30" />
+                <circle cx="606" cy="76" r="26" />
+              </g>
+            </svg>
+            <h2 id="popAwardTitle" class="pop-award-title">YOU GOT: ADVENTURER OUTFIT!</h2>
+            <button id="popAwardCloseBtn" class="pop-close-x-btn pop-shell-close" type="button" title="Close" aria-label="Close" data-pop-clickable="1">X</button>
+          </div>
+          <div class="pop-award-body">
+            <div class="pop-award-art-frame">
+              <img id="popAwardArt" class="pop-award-art" alt="Awarded Item" />
+            </div>
+            <p id="popAwardDesc" class="pop-award-desc">Added to your inventory. Click COSTUMIZE to wear it right now!</p>
+            <div class="pop-award-actions">
+              <button id="popAwardCostumizeBtn" class="pop-btn-green pop-award-btn" type="button" data-pop-clickable="1">COSTUMIZE</button>
+              <button id="popAwardOkBtn" class="pop-btn-blue pop-award-btn" type="button" data-pop-clickable="1">OK</button>
+            </div>
+          </div>
+        </div>
+      </div>
     </main>
   </div>
 
@@ -3329,7 +3453,7 @@
     </svg>
   </div>
 
-  <script src="popc.js?v=20261216g"></script>
+  <script src="popc.js?v=20261216h"></script>
   <script>
     (function () {
       'use strict';
@@ -5320,7 +5444,18 @@
             var itemKey = m[1].trim();
             if (itemKey && !seenGotItems.has(itemKey)) {
               seenGotItems.add(itemKey);
-              newlyPicked.push(itemKey);
+              if (itemKey === '3767') {
+                if (!ownedItemIds.has('3767')) {
+                  ownedItemIds.add('3767');
+                  if (authUser && authPassHash) {
+                    postAuthForm('/add_item.php', { item_id: '3767' }).catch(function () {});
+                  }
+                  window.popcPlaySfx('effects/get_gem_13.mp3', 0.8);
+                  openAwardModal('3767', 'Adventurer Outfit');
+                }
+              } else {
+                newlyPicked.push(itemKey);
+              }
             }
           }
         }
@@ -5365,9 +5500,80 @@
       var dailyLastClaimTs = 0;
       var dailyClaimedToday = false;
       var ownedItemIds = new Set();
+      var quickpickCards = [];
       var equippedStoreItemId = '';
       var storeArtCache = new Map();
       var storeItemLookCache = new Map();
+
+      var awardModalEl = document.getElementById('popAwardModal');
+      var awardTitleEl = document.getElementById('popAwardTitle');
+      var awardArtEl = document.getElementById('popAwardArt');
+      var awardDescEl = document.getElementById('popAwardDesc');
+      var awardCostumizeBtn = document.getElementById('popAwardCostumizeBtn');
+      var awardOkBtn = document.getElementById('popAwardOkBtn');
+      var awardCloseBtn = document.getElementById('popAwardCloseBtn');
+      var activeAwardItemId = '';
+      var activeAwardItemName = '';
+
+      function openAwardModal(itemId, itemName) {
+        if (!awardModalEl) return;
+        activeAwardItemId = String(itemId || '');
+        activeAwardItemName = String(itemName || 'New Item');
+        if (awardTitleEl) {
+          awardTitleEl.textContent = 'YOU GOT: ' + activeAwardItemName.toUpperCase() + '!';
+        }
+        if (awardDescEl) {
+          awardDescEl.textContent = 'Added to your inventory. Click COSTUMIZE to wear it right now!';
+        }
+        if (awardArtEl) {
+          awardArtEl.src = STORE_FALLBACK_SVG;
+          awardArtEl.alt = activeAwardItemName;
+          loadStoreItemArt(activeAwardItemId).then(function (url) {
+            if (url && awardArtEl && activeAwardItemId === String(itemId || '')) {
+              awardArtEl.src = url;
+            }
+          });
+        }
+        awardModalEl.style.display = 'flex';
+        updateCursorVisual();
+      }
+
+      function closeAwardModal() {
+        if (!awardModalEl || awardModalEl.style.display === 'none') return;
+        awardModalEl.style.display = 'none';
+        activeAwardItemId = '';
+        activeAwardItemName = '';
+        updateCursorVisual();
+      }
+
+      if (awardCostumizeBtn) {
+        awardCostumizeBtn.addEventListener('click', function () {
+          var id = activeAwardItemId || '3767';
+          var name = activeAwardItemName || 'Adventurer Outfit';
+          closeAwardModal();
+          equipStoreItem(id, name);
+        });
+      }
+      if (awardOkBtn) {
+        awardOkBtn.addEventListener('click', function () {
+          window.popcPlaySfx('effects/ui_button_click.mp3', 0.65);
+          closeAwardModal();
+        });
+      }
+      if (awardCloseBtn) {
+        awardCloseBtn.addEventListener('click', function () {
+          window.popcPlaySfx('effects/ui_close_cancel.mp3', 0.65);
+          closeAwardModal();
+        });
+      }
+      if (awardModalEl) {
+        awardModalEl.addEventListener('click', function (e) {
+          if (e.target === awardModalEl) {
+            window.popcPlaySfx('effects/ui_close_cancel.mp3', 0.65);
+            closeAwardModal();
+          }
+        });
+      }
 
       var hudAccountPill = document.getElementById('popHudAccountPill');
       var hudUsernameEl = document.getElementById('popHudUsername');
@@ -5723,11 +5929,11 @@
         return parsed;
       }
 
-      async function equipStoreItem(itemId) {
+      async function equipStoreItem(itemId, fallbackName) {
         var id = String(itemId || '');
         if (!id) return;
         var item = storeCatalogById[id];
-        var itemName = item ? item.name : ('Store Item ' + id);
+        var itemName = item ? item.name : (fallbackName || ('Store Item ' + id));
         var lookData = await fetchStoreItemLook(id);
         var applied = false;
         if (lookData) {
@@ -6701,6 +6907,7 @@
           seenGotItems.clear();
           friendsList = [];
           closeDailyBonusModal();
+          closeAwardModal();
           syncAccountHudUi();
           syncSettingsUi();
           if (cLogout) cLogout();
@@ -6787,11 +6994,17 @@
       };
 
       async function loadAvatarDataBundles() {
-        async function fetchXmlInto(relPath, fn) {
+        async function fetchXmlInto(relPath, fn, onText) {
           try {
             var res = await fetch(cfg.assetBase + relPath);
             if (!res.ok) return;
-            var bytes = new Uint8Array(await res.arrayBuffer());
+            var ab = await res.arrayBuffer();
+            var bytes = new Uint8Array(ab);
+            if (typeof onText === 'function') {
+              try {
+                onText(new TextDecoder('utf-8').decode(bytes));
+              } catch (_) {}
+            }
             var ptr = mod._malloc(bytes.length);
             mod.HEAPU8.set(bytes, ptr);
             fn(ptr, bytes.length);
@@ -6803,7 +7016,17 @@
         await Promise.all([
           fetchXmlInto('resources/data/entity/character/variants/human.bundle.xml', cLoadRigBundle),
           fetchXmlInto('resources/data/entity/character/animation/human/navigation.bundle.xml', cLoadNavBundle),
-          fetchXmlInto('resources/data/scenes/start/quickPick/npcs.xml', cLoadQuickpickNpcs)
+          fetchXmlInto('resources/data/scenes/start/quickPick/npcs.xml', cLoadQuickpickNpcs, function (xmlText) {
+            var cards = [];
+            var stripped = String(xmlText || '').replace(/<!--[\s\S]*?-->/g, '');
+            var re = /<npc\b([^>]*)>/gi;
+            var m;
+            while ((m = re.exec(stripped)) !== null) {
+              var cm = /\bcard\s*=\s*["']([^"']+)["']/i.exec(m[1]);
+              cards.push(cm ? cm[1].trim() : '');
+            }
+            quickpickCards = cards;
+          })
         ]);
       }
 
@@ -6816,6 +7039,19 @@
           if (!isNaN(evId)) {
             playClickSfxForEvent(evId);
             cUiEvent(evId);
+            if (evId === 1 && cGetLookJson && quickpickCards.length > 0) {
+              try {
+                var lookState = JSON.parse(cGetLookJson());
+                var selIdx = (lookState && typeof lookState.selected === 'number') ? lookState.selected : -1;
+                var cardId = (selIdx >= 0 && selIdx < quickpickCards.length) ? quickpickCards[selIdx] : '';
+                if (cardId && !ownedItemIds.has(cardId)) {
+                  ownedItemIds.add(cardId);
+                  if (authUser && authPassHash) {
+                    postAuthForm('/add_item.php', { item_id: cardId }).catch(function () {});
+                  }
+                }
+              } catch (_) {}
+            }
             if (evId === 17 || evId === 18) {
               renderCostumizer(true);
               schedulePersistLook();
@@ -6840,6 +7076,11 @@
         var tag = document.activeElement ? document.activeElement.tagName : '';
         if (tag === 'INPUT' || tag === 'TEXTAREA') return;
         if (e.keyCode === 27) {
+          if (awardModalEl && awardModalEl.style.display && awardModalEl.style.display !== 'none') {
+            window.popcPlaySfx('effects/ui_close_cancel.mp3', 0.65);
+            closeAwardModal();
+            return;
+          }
           if (dailyBonusModalEl && dailyBonusModalEl.style.display && dailyBonusModalEl.style.display !== 'none') {
             closeDailyBonusModal();
             return;
@@ -6890,7 +7131,7 @@
         window.requestAnimationFrame(rafLoop);
       }
 
-      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261216g'; } })]).then(function (results) {
+      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261216h'; } })]).then(function (results) {
         mod = results[1];
         cInit = mod.cwrap('popc_init', 'number', ['number', 'number']);
         cResize = mod.cwrap('popc_resize', null, ['number', 'number']);

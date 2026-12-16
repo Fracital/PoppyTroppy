@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 
 #define POP_WIN_W                1280
 #define POP_WIN_H                720
@@ -606,6 +607,13 @@ typedef struct {
     char pending_trigger[128];
 } pop_gui_dialog_t;
 
+typedef struct {
+    bool active;
+    char item_id[32];
+    char title[128];
+    cairo_surface_t *card_art;
+} pop_gui_award_popup_t;
+
 typedef enum {
     POP_ACT_NONE = 0,
     POP_ACT_NPC,
@@ -710,6 +718,7 @@ typedef struct {
     bool map_open;
     bool menu_open;
     pop_gui_dialog_t dialog;
+    pop_gui_award_popup_t award;
     double sim_elapsed;
     char toast[256];
     double toast_timer;
@@ -763,6 +772,76 @@ static bool event_add(pop_gui_app_t *app, const char *ev) {
 static void show_toast(pop_gui_app_t *app, const char *msg) {
     snprintf(app->toast, sizeof(app->toast), "%s", msg);
     app->toast_timer = 3.0;
+}
+
+static void close_award_popup(pop_gui_app_t *app) {
+    if (app->award.card_art) {
+        cairo_surface_destroy(app->award.card_art);
+        app->award.card_art = NULL;
+    }
+    app->award.active = false;
+    app->award.item_id[0] = '\0';
+    app->award.title[0] = '\0';
+}
+
+static cairo_surface_t *load_zip_png_surface(const char *zip_path) {
+    pop_zip_t z;
+    if (!pop_zip_open(zip_path, &z)) {
+        return NULL;
+    }
+    cairo_surface_t *surf = NULL;
+    const pop_zip_entry_t *pe = zip_find_atlas_png(&z);
+    if (pe) {
+        size_t plen = 0;
+        uint8_t *pbytes = pop_zip_extract(&z, pe, &plen);
+        if (pbytes) {
+            surf = decode_png_to_cairo(pbytes, plen);
+            free(pbytes);
+        }
+    }
+    pop_zip_close(&z);
+    return surf;
+}
+
+static void open_award_popup(pop_gui_app_t *app, const char *item_id, const char *title) {
+    close_award_popup(app);
+    snprintf(app->award.item_id, sizeof(app->award.item_id), "%s",
+             (item_id && item_id[0]) ? item_id : "");
+    snprintf(app->award.title, sizeof(app->award.title), "%s",
+             (title && title[0]) ? title : "NEW ITEM");
+
+    if (app->award.item_id[0]) {
+        char zip_path[POP_GUI_PATH_MAX + 128];
+        int n = snprintf(zip_path, sizeof(zip_path),
+                         "%s/resources/assets/items/store/item%s.zip",
+                         app->assets_dir, app->award.item_id);
+        if (n > 0 && (size_t)n < sizeof(zip_path)) {
+            app->award.card_art = load_zip_png_surface(zip_path);
+        }
+    }
+    app->award.active = true;
+}
+
+/* Equip the item3767.xml Adventurer Outfit parts onto the player look. */
+static void equip_adventurer_outfit(pop_gui_app_t *app) {
+    snprintf(app->player_look.parts[POP_SLOT_MOUTH],
+             sizeof(app->player_look.parts[POP_SLOT_MOUTH]), "%s", "wwannie");
+    snprintf(app->player_look.parts[POP_SLOT_MARKS],
+             sizeof(app->player_look.parts[POP_SLOT_MARKS]), "%s", "adv_novice");
+    snprintf(app->player_look.parts[POP_SLOT_FACIAL],
+             sizeof(app->player_look.parts[POP_SLOT_FACIAL]), "%s", "adv_novice");
+    snprintf(app->player_look.parts[POP_SLOT_HAIR],
+             sizeof(app->player_look.parts[POP_SLOT_HAIR]), "%s", "adv_novice");
+    snprintf(app->player_look.parts[POP_SLOT_SHIRT],
+             sizeof(app->player_look.parts[POP_SLOT_SHIRT]), "%s", "adv_novice");
+    snprintf(app->player_look.parts[POP_SLOT_PANTS],
+             sizeof(app->player_look.parts[POP_SLOT_PANTS]), "%s", "adv_novice");
+    snprintf(app->player_look.parts[POP_SLOT_PACK],
+             sizeof(app->player_look.parts[POP_SLOT_PACK]), "%s", "adv_novice");
+    snprintf(app->player_look.parts[POP_SLOT_OVERPANTS],
+             sizeof(app->player_look.parts[POP_SLOT_OVERPANTS]), "%s", "adv_novice");
+    app->player_look.parts[POP_SLOT_OVERSHIRT][0] = '\0';
+    show_toast(app, "Equipped Adventurer Outfit!");
 }
 
 static void extract_layer_stem(pop_str_t asset, char *out, size_t cap) {
@@ -1716,6 +1795,7 @@ static bool gui_load_scene(pop_gui_app_t *app, const char *island, const char *s
     app->has_walk_target = false;
     app->pending_action = POP_ACT_NONE;
     app->dialog.active = false;
+    close_award_popup(app);
     app->map_open = false;
     app->menu_open = false;
 
@@ -1944,12 +2024,28 @@ static void start_npc_dialog(pop_gui_app_t *app, size_t npc_idx) {
     }
 }
 
+static void finish_dialog(pop_gui_app_t *app) {
+    char finished_speaker[64];
+    snprintf(finished_speaker, sizeof(finished_speaker), "%s", app->dialog.speaker);
+    app->dialog.active = false;
+
+    if (ascii_ieq(app->island, "hub") && ascii_ieq(app->scene_name, "homeHub") &&
+        (ascii_ieq(finished_speaker, "amelia2") || ascii_ieq(finished_speaker, "amelia"))) {
+        event_add(app, "talk_amelia");
+        event_add(app, "talk_amelia_done");
+        if (!event_has(app, "gotItem_3767")) {
+            event_add(app, "gotItem_3767");
+            open_award_popup(app, "3767", "ADVENTURER OUTFIT");
+        }
+    }
+}
+
 static void advance_dialog(pop_gui_app_t *app) {
     if (!app->dialog.active) {
         return;
     }
     if (app->dialog.dialog_index >= app->scene.dialog_count) {
-        app->dialog.active = false;
+        finish_dialog(app);
         return;
     }
     const pop_dialog_entry_t *d = &app->scene.dialogs[app->dialog.dialog_index];
@@ -1980,7 +2076,7 @@ static void advance_dialog(pop_gui_app_t *app) {
             return;
         }
     }
-    app->dialog.active = false;
+    finish_dialog(app);
 }
 
 static void trigger_door(pop_gui_app_t *app, size_t door_idx) {
@@ -2639,6 +2735,195 @@ static void draw_island_map_overlay(cairo_t *cr, pop_gui_app_t *app) {
     }
 }
 
+typedef struct {
+    double card_x, card_y, card_w, card_h;
+    double cost_x, cost_y, cost_w, cost_h;
+    double ok_x, ok_y, ok_w, ok_h;
+} pop_award_layout_t;
+
+static void compute_award_layout(pop_award_layout_t *L) {
+    L->card_w = 440.0;
+    L->card_h = 430.0;
+    L->card_x = ((double)POP_WIN_W - L->card_w) * 0.5;
+    L->card_y = ((double)POP_WIN_H - L->card_h) * 0.5;
+
+    double btn_y = L->card_y + L->card_h - 78.0;
+    double btn_h = 44.0;
+    double gap = 16.0;
+    L->cost_w = 188.0;
+    L->cost_h = btn_h;
+    L->ok_w = 132.0;
+    L->ok_h = btn_h;
+    double total_w = L->cost_w + gap + L->ok_w;
+    L->cost_x = L->card_x + (L->card_w - total_w) * 0.5;
+    L->cost_y = btn_y;
+    L->ok_x = L->cost_x + L->cost_w + gap;
+    L->ok_y = btn_y;
+}
+
+static void draw_award_item_overlay(cairo_t *cr, const pop_gui_app_t *app) {
+    if (!app->award.active) {
+        return;
+    }
+
+    cairo_set_source_rgba(cr, 0.03, 0.07, 0.15, 0.72);
+    cairo_rectangle(cr, 0.0, 0.0, POP_WIN_W, POP_WIN_H);
+    cairo_fill(cr);
+
+    pop_award_layout_t L;
+    compute_award_layout(&L);
+
+    /* Drop shadow. */
+    draw_rounded_rect(cr, L.card_x + 6.0, L.card_y + 8.0, L.card_w, L.card_h, 22.0);
+    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.36);
+    cairo_fill(cr);
+
+    /* Outer Poptropica blue award card frame. */
+    cairo_pattern_t *bg = cairo_pattern_create_linear(L.card_x, L.card_y,
+                                                      L.card_x, L.card_y + L.card_h);
+    cairo_pattern_add_color_stop_rgb(bg, 0.0, 0.20, 0.57, 0.96);
+    cairo_pattern_add_color_stop_rgb(bg, 1.0, 0.09, 0.34, 0.72);
+    draw_rounded_rect(cr, L.card_x, L.card_y, L.card_w, L.card_h, 22.0);
+    cairo_set_source(cr, bg);
+    cairo_fill_preserve(cr);
+    cairo_pattern_destroy(bg);
+    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+    cairo_set_line_width(cr, 4.0);
+    cairo_stroke(cr);
+
+    draw_rounded_rect(cr, L.card_x + 3.0, L.card_y + 3.0, L.card_w - 6.0, L.card_h - 6.0, 19.0);
+    cairo_set_source_rgba(cr, 0.05, 0.16, 0.36, 0.65);
+    cairo_set_line_width(cr, 1.5);
+    cairo_stroke(cr);
+
+    /* Header banner text: "YOU GOT: ADVENTURER OUTFIT!" */
+    char heading[192];
+    snprintf(heading, sizeof(heading), "YOU GOT: %s!", app->award.title);
+    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size(cr, 20.0);
+    cairo_text_extents_t hext;
+    cairo_text_extents(cr, heading, &hext);
+    double hx = L.card_x + (L.card_w - hext.width) * 0.5;
+    double hy = L.card_y + 44.0;
+    cairo_set_source_rgba(cr, 0.04, 0.12, 0.28, 0.75);
+    cairo_move_to(cr, hx + 1.5, hy + 2.0);
+    cairo_show_text(cr, heading);
+    cairo_set_source_rgb(cr, 1.0, 0.96, 0.42);
+    cairo_move_to(cr, hx, hy);
+    cairo_show_text(cr, heading);
+
+    /* Inner card display box for item3767.zip PNG art. */
+    double box_x = L.card_x + 42.0;
+    double box_y = L.card_y + 66.0;
+    double box_w = L.card_w - 84.0;
+    double box_h = 264.0;
+    cairo_pattern_t *inner = cairo_pattern_create_linear(box_x, box_y, box_x, box_y + box_h);
+    cairo_pattern_add_color_stop_rgb(inner, 0.0, 0.99, 0.97, 0.90);
+    cairo_pattern_add_color_stop_rgb(inner, 1.0, 0.93, 0.88, 0.76);
+    draw_rounded_rect(cr, box_x, box_y, box_w, box_h, 16.0);
+    cairo_set_source(cr, inner);
+    cairo_fill_preserve(cr);
+    cairo_pattern_destroy(inner);
+    cairo_set_source_rgb(cr, 0.96, 0.78, 0.24);
+    cairo_set_line_width(cr, 3.0);
+    cairo_stroke(cr);
+
+    /* Soft glow disc behind the item card artwork. */
+    double art_cx = box_x + box_w * 0.5;
+    double art_cy = box_y + box_h * 0.5;
+    cairo_arc(cr, art_cx, art_cy, 96.0, 0.0, 2.0 * POP_GUI_PI);
+    cairo_set_source_rgba(cr, 1.0, 0.92, 0.55, 0.35);
+    cairo_fill(cr);
+
+    if (app->award.card_art) {
+        int aw = cairo_image_surface_get_width(app->award.card_art);
+        int ah = cairo_image_surface_get_height(app->award.card_art);
+        if (aw > 0 && ah > 0) {
+            double max_w = box_w - 40.0;
+            double max_h = box_h - 28.0;
+            double s = fmin(max_w / (double)aw, max_h / (double)ah);
+            if (s > 1.55) {
+                s = 1.55;
+            }
+            double dw = (double)aw * s;
+            double dh = (double)ah * s;
+            cairo_save(cr);
+            cairo_translate(cr, art_cx - dw * 0.5, art_cy - dh * 0.5);
+            cairo_scale(cr, s, s);
+            cairo_set_source_surface(cr, app->award.card_art, 0.0, 0.0);
+            cairo_paint(cr);
+            cairo_restore(cr);
+        }
+    }
+
+    /* Green COSTUMIZE button. */
+    bool cost_hover = (app->mouse_x >= L.cost_x && app->mouse_x <= L.cost_x + L.cost_w &&
+                       app->mouse_y >= L.cost_y && app->mouse_y <= L.cost_y + L.cost_h);
+    cairo_pattern_t *cbtn = cairo_pattern_create_linear(L.cost_x, L.cost_y,
+                                                        L.cost_x, L.cost_y + L.cost_h);
+    if (cost_hover) {
+        cairo_pattern_add_color_stop_rgb(cbtn, 0.0, 0.28, 0.84, 0.36);
+        cairo_pattern_add_color_stop_rgb(cbtn, 1.0, 0.14, 0.62, 0.22);
+    } else {
+        cairo_pattern_add_color_stop_rgb(cbtn, 0.0, 0.20, 0.74, 0.28);
+        cairo_pattern_add_color_stop_rgb(cbtn, 1.0, 0.10, 0.52, 0.18);
+    }
+    draw_rounded_rect(cr, L.cost_x, L.cost_y, L.cost_w, L.cost_h, 12.0);
+    cairo_set_source(cr, cbtn);
+    cairo_fill_preserve(cr);
+    cairo_pattern_destroy(cbtn);
+    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+    cairo_set_line_width(cr, 2.5);
+    cairo_stroke(cr);
+
+    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size(cr, 16.0);
+    cairo_text_extents_t cext;
+    cairo_text_extents(cr, "COSTUMIZE", &cext);
+    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+    cairo_move_to(cr, L.cost_x + (L.cost_w - cext.width) * 0.5,
+                  L.cost_y + (L.cost_h + cext.height) * 0.5 - 1.0);
+    cairo_show_text(cr, "COSTUMIZE");
+
+    /* Blue OK button. */
+    bool ok_hover = (app->mouse_x >= L.ok_x && app->mouse_x <= L.ok_x + L.ok_w &&
+                     app->mouse_y >= L.ok_y && app->mouse_y <= L.ok_y + L.ok_h);
+    cairo_pattern_t *obtn = cairo_pattern_create_linear(L.ok_x, L.ok_y,
+                                                        L.ok_x, L.ok_y + L.ok_h);
+    if (ok_hover) {
+        cairo_pattern_add_color_stop_rgb(obtn, 0.0, 0.30, 0.68, 1.0);
+        cairo_pattern_add_color_stop_rgb(obtn, 1.0, 0.14, 0.45, 0.86);
+    } else {
+        cairo_pattern_add_color_stop_rgb(obtn, 0.0, 0.19, 0.57, 0.95);
+        cairo_pattern_add_color_stop_rgb(obtn, 1.0, 0.09, 0.37, 0.75);
+    }
+    draw_rounded_rect(cr, L.ok_x, L.ok_y, L.ok_w, L.ok_h, 12.0);
+    cairo_set_source(cr, obtn);
+    cairo_fill_preserve(cr);
+    cairo_pattern_destroy(obtn);
+    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+    cairo_set_line_width(cr, 2.5);
+    cairo_stroke(cr);
+
+    cairo_text_extents_t oext;
+    cairo_text_extents(cr, "OK", &oext);
+    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+    cairo_move_to(cr, L.ok_x + (L.ok_w - oext.width) * 0.5,
+                  L.ok_y + (L.ok_h + oext.height) * 0.5 - 1.0);
+    cairo_show_text(cr, "OK");
+
+    /* Keyboard shortcut hint. */
+    const char *hint = "[E / Enter] Costumize   |   [Esc] OK";
+    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size(cr, 11.5);
+    cairo_text_extents_t hint_ext;
+    cairo_text_extents(cr, hint, &hint_ext);
+    cairo_set_source_rgba(cr, 0.90, 0.95, 1.0, 0.88);
+    cairo_move_to(cr, L.card_x + (L.card_w - hint_ext.width) * 0.5,
+                  L.card_y + L.card_h - 14.0);
+    cairo_show_text(cr, hint);
+}
+
 static const char *const k_hud_menu_items[] = {
     "Quest", "Character", "Map", "House", "Arcade"
 };
@@ -2902,6 +3187,9 @@ static void render_frame(cairo_t *cr, pop_gui_app_t *app) {
 
     /* Island Map modal overlay. */
     draw_island_map_overlay(cr, app);
+
+    /* Award Item modal overlay. */
+    draw_award_item_overlay(cr, app);
 }
 
 /* =========================================================================
@@ -2998,7 +3286,7 @@ static void step_player_physics_tick(pop_gui_app_t *app, float dt, bool want_kb_
     pl->prev_x = pl->x;
     pl->prev_y = pl->y;
 
-    bool controls_enabled = (!app->map_open && !app->dialog.active);
+    bool controls_enabled = (!app->map_open && !app->dialog.active && !app->award.active);
     bool move_to_target = false;
     float target_dx = 0.0f;
     bool air_steer_active = false;
@@ -3224,6 +3512,11 @@ static gboolean on_draw(GtkWidget *widget, cairo_t *cr, gpointer user_data) {
 }
 
 static void perform_interact(pop_gui_app_t *app) {
+    if (app->award.active) {
+        equip_adventurer_outfit(app);
+        close_award_popup(app);
+        return;
+    }
     if (app->dialog.active) {
         advance_dialog(app);
         return;
@@ -3386,6 +3679,27 @@ static gboolean on_button_press(GtkWidget *widget, GdkEventButton *ev, gpointer 
     }
     app->mouse_x = ev->x;
     app->mouse_y = ev->y;
+
+    if (app->award.active) {
+        pop_award_layout_t L;
+        compute_award_layout(&L);
+        if (ev->x >= L.cost_x && ev->x <= L.cost_x + L.cost_w &&
+            ev->y >= L.cost_y && ev->y <= L.cost_y + L.cost_h) {
+            equip_adventurer_outfit(app);
+            close_award_popup(app);
+            return TRUE;
+        }
+        if (ev->x >= L.ok_x && ev->x <= L.ok_x + L.ok_w &&
+            ev->y >= L.ok_y && ev->y <= L.ok_y + L.ok_h) {
+            close_award_popup(app);
+            return TRUE;
+        }
+        if (ev->x < L.card_x || ev->x > L.card_x + L.card_w ||
+            ev->y < L.card_y || ev->y > L.card_y + L.card_h) {
+            close_award_popup(app);
+        }
+        return TRUE;
+    }
 
     if (app->map_open) {
         double mw = 960.0;
@@ -3551,11 +3865,16 @@ static gboolean on_key_press(GtkWidget *widget, GdkEventKey *ev, gpointer user_d
             return TRUE;
         case GDK_KEY_m:
         case GDK_KEY_M:
+            if (app->award.active) {
+                return TRUE;
+            }
             app->map_open = !app->map_open;
             app->menu_open = false;
             return TRUE;
         case GDK_KEY_Escape:
-            if (app->dialog.active) {
+            if (app->award.active) {
+                close_award_popup(app);
+            } else if (app->dialog.active) {
                 app->dialog.active = false;
             } else if (app->map_open) {
                 app->map_open = false;
@@ -3608,7 +3927,7 @@ static gboolean on_key_release(GtkWidget *widget, GdkEventKey *ev, gpointer user
  * Public Entry Points
  * ========================================================================= */
 
-static bool app_init(pop_gui_app_t *app, const char *assets_dir) {
+static bool app_init(pop_gui_app_t *app, const char *assets_dir, bool screenshot_mode) {
     memset(app, 0, sizeof(*app));
     snprintf(app->assets_dir, sizeof(app->assets_dir), "%s",
              (assets_dir && assets_dir[0]) ? assets_dir : POP_CLI_DEFAULT_ASSETS);
@@ -3687,8 +4006,14 @@ static bool app_init(pop_gui_app_t *app, const char *assets_dir) {
             free(qbytes);
         }
         if (app->quickpick_count > 0) {
-            app->selected_quickpick = 0;
-            app->player_look = app->quickpick_looks[0];
+            if (screenshot_mode) {
+                /* Match QuickPick.center = 1 (Coolin Dude) for deterministic screenshots. */
+                app->selected_quickpick = (app->quickpick_count > 1) ? 1u : 0u;
+            } else {
+                srand((unsigned)time(NULL));
+                app->selected_quickpick = (size_t)(rand() % (int)app->quickpick_count);
+            }
+            app->player_look = app->quickpick_looks[app->selected_quickpick];
         }
     }
 
@@ -3696,6 +4021,7 @@ static bool app_init(pop_gui_app_t *app, const char *assets_dir) {
 }
 
 static void app_destroy(pop_gui_app_t *app) {
+    close_award_popup(app);
     unload_scene_assets(app);
     part_cache_destroy(&app->parts);
     for (size_t i = 0; i < POP_GUI_MAX_ISLAND_THUMBS; i++) {
@@ -3719,7 +4045,7 @@ int pop_gui_screenshot(const char *assets_dir,
     }
 
     pop_gui_app_t *app = (pop_gui_app_t *)calloc(1, sizeof(pop_gui_app_t));
-    if (!app || !app_init(app, assets_dir)) {
+    if (!app || !app_init(app, assets_dir, true)) {
         free(app);
         fprintf(stderr, "error: failed to initialize renderer\n");
         return 1;
@@ -3767,7 +4093,7 @@ int pop_gui_run(const char *assets_dir, const char *initial_scene) {
     }
 
     pop_gui_app_t *app = (pop_gui_app_t *)calloc(1, sizeof(pop_gui_app_t));
-    if (!app || !app_init(app, assets_dir)) {
+    if (!app || !app_init(app, assets_dir, false)) {
         free(app);
         fprintf(stderr, "error: failed to initialize native GUI\n");
         return 1;

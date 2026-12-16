@@ -279,6 +279,11 @@ EM_JS(void, js_request_scene, (const char *island_ptr, const char *scene_ptr), {
     }
 });
 
+EM_JS(int, js_random_int, (int bound), {
+    if (bound <= 1) return 0;
+    return Math.floor(Math.random() * bound);
+});
+
 EM_JS(void, js_request_avatar_part, (const char *slot_ptr, const char *part_ptr), {
     if (typeof window !== 'undefined' && typeof window.popcRequestAvatarPart === 'function') {
         window.popcRequestAvatarPart(UTF8ToString(slot_ptr), UTF8ToString(part_ptr));
@@ -964,6 +969,21 @@ static void init_default_quickpick_looks(void) {
     pop_avatar_look_init_defaults(&g.quickpick_looks[0]);
     snprintf(g.quickpick_looks[0].id, sizeof(g.quickpick_looks[0].id), "Poptropican");
     g.player_look = g.quickpick_looks[0];
+}
+
+static void request_look_parts(const PopAvatarLook *look) {
+    if (!look) return;
+    for (int s = 0; s < POP_SLOT_COUNT; s++) {
+        const char *part_name = look->parts[s];
+        if (!part_name[0]) continue;
+        if (ascii_ieq_cstr(part_name, "empty") || ascii_ieq_cstr(part_name, "none")) {
+            continue;
+        }
+        const char *folder = pop_avatar_slot_folder((PopPartSlot)s);
+        if (folder && folder[0]) {
+            js_request_avatar_part(folder, part_name);
+        }
+    }
 }
 
 static const popc_part_gaf_t *find_part_gaf(const char *key) {
@@ -1831,6 +1851,10 @@ static void dialog_close(void) {
     if (was_amelia) {
         record_event("talk_amelia");
         record_event("talk_amelia_done");
+        if (strcmp(g.island, "hub") == 0 && strcmp(g.scene_name, "homeHub") == 0 &&
+            !has_event("gotItem_3767")) {
+            record_event("gotItem_3767");
+        }
     }
 }
 
@@ -2754,8 +2778,10 @@ int popc_load_quickpick_npcs(const uint8_t *xml_bytes, int xml_len) {
     pop_arena_destroy(&tmp);
     if (n == 0) return 0;
     g.quickpick_count = n;
-    g.selected_char = g.selected_char % (int)n;
+    int rand_idx = js_random_int((int)n);
+    g.selected_char = ((rand_idx % (int)n) + (int)n) % (int)n;
     g.player_look = g.quickpick_looks[g.selected_char];
+    request_look_parts(&g.player_look);
     if (!g.logged_in) {
         snprintf(g.player_name, sizeof(g.player_name), "%s", g.player_look.id);
     }
@@ -3126,7 +3152,10 @@ void popc_ui_event(int event_id) {
     switch (event_id) {
         case POP_UI_PLAY_NOW:
             if (g.quickpick_count > 0) {
-                g.player_look = g.quickpick_looks[g.selected_char % total];
+                int idx = ((g.selected_char % total) + total) % total;
+                g.selected_char = idx;
+                g.player_look = g.quickpick_looks[idx];
+                request_look_parts(&g.player_look);
                 if (!g.logged_in) {
                     snprintf(g.player_name, sizeof(g.player_name), "%s", g.player_look.id);
                 }
@@ -3236,6 +3265,7 @@ void popc_ui_event(int event_id) {
             if (g.quickpick_count > 0) {
                 g.selected_char = (g.selected_char + total - 1) % total;
                 g.player_look = g.quickpick_looks[g.selected_char];
+                request_look_parts(&g.player_look);
                 sync_ui_dom();
             }
             break;
@@ -3244,6 +3274,7 @@ void popc_ui_event(int event_id) {
             if (g.quickpick_count > 0) {
                 g.selected_char = (g.selected_char + 1) % total;
                 g.player_look = g.quickpick_looks[g.selected_char];
+                request_look_parts(&g.player_look);
                 sync_ui_dom();
             }
             break;
@@ -3377,6 +3408,7 @@ void popc_set_look_preset(int idx) {
     int norm = ((idx % total) + total) % total;
     g.selected_char = norm;
     g.player_look = g.quickpick_looks[norm];
+    request_look_parts(&g.player_look);
     sync_ui_dom();
 }
 
