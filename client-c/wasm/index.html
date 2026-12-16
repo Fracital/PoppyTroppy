@@ -3453,7 +3453,7 @@
     </svg>
   </div>
 
-  <script src="popc.js?v=20261216h"></script>
+  <script src="popc.js?v=20261216i"></script>
   <script>
     (function () {
       'use strict';
@@ -4709,6 +4709,11 @@
       var cSetLookColor = null;
       var cSetLookPart = null;
       var cLogout = null;
+      var cMpPeerUpdate = null;
+      var cMpPeerRemove = null;
+      var cMpClear = null;
+      var cGetStats = null;
+      var statsBufPtr = 0;
       var cFrame = null;
       var cKey = null;
       var cPointer = null;
@@ -5187,6 +5192,7 @@
           sceneMusicRequested = false;
           isSceneLoading = false;
           cSceneReady();
+          PopcMultiplayer.enterScene(island, sceneName);
           updateCursorVisual();
           if (!sceneMusicRequested) {
             var fbTrack = SCENE_MUSIC_FALLBACK[island + '/' + sceneName];
@@ -5285,6 +5291,7 @@
       }
 
       function schedulePersistLook() {
+        PopcMultiplayer.notifyLookChanged();
         if (!authUser || !authPassHash || !cGetLookJson) return;
         if (lookSaveTimer) clearTimeout(lookSaveTimer);
         lookSaveTimer = setTimeout(function () {
@@ -6910,6 +6917,7 @@
           closeAwardModal();
           syncAccountHudUi();
           syncSettingsUi();
+          PopcMultiplayer.disconnect();
           if (cLogout) cLogout();
           else if (cUiEvent) cUiEvent(30);
         });
@@ -7039,6 +7047,9 @@
           if (!isNaN(evId)) {
             playClickSfxForEvent(evId);
             cUiEvent(evId);
+            if (evId === 30) {
+              PopcMultiplayer.disconnect();
+            }
             if (evId === 1 && cGetLookJson && quickpickCards.length > 0) {
               try {
                 var lookState = JSON.parse(cGetLookJson());
@@ -7131,7 +7142,547 @@
         window.requestAnimationFrame(rafLoop);
       }
 
-      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261216h'; } })]).then(function (results) {
+      /* =====================================================================
+       * Live SFS2X Binary WebSocket Multiplayer Presence (PopcMultiplayer)
+       * Matches server/src/sfs2x.c wire format: 0x80 + u16 BE len + SFSObject
+       * ===================================================================== */
+      var PopcMultiplayer = (function () {
+        var enc = new TextEncoder();
+        var dec = new TextDecoder('utf-8');
+        var guestTag = String(1000 + Math.floor(Math.random() * 9000));
+
+        function sfsByte(v) { return { _t: 2, v: v & 0xFF }; }
+        function sfsShort(v) { return { _t: 3, v: v | 0 }; }
+        function sfsInt(v) { return { _t: 4, v: v | 0 }; }
+        function sfsStr(v) { return { _t: 8, v: String(v == null ? '' : v) }; }
+        function sfsObj(map) { return { _t: 18, v: map || {} }; }
+
+        function writeU16(out, v) {
+          out.push((v >>> 8) & 0xFF, v & 0xFF);
+        }
+
+        function writeI32(out, v) {
+          out.push((v >>> 24) & 0xFF, (v >>> 16) & 0xFF, (v >>> 8) & 0xFF, v & 0xFF);
+        }
+
+        function writeUtf8(out, str) {
+          var bytes = enc.encode(String(str == null ? '' : str));
+          var len = bytes.length > 0xFFFF ? 0xFFFF : bytes.length;
+          writeU16(out, len);
+          for (var i = 0; i < len; i++) out.push(bytes[i]);
+        }
+
+        function encodeVal(out, val) {
+          if (val == null) {
+            out.push(0);
+            return;
+          }
+          var t = val._t;
+          out.push(t);
+          if (t === 1 || t === 2) {
+            out.push(val.v & 0xFF);
+          } else if (t === 3) {
+            writeU16(out, val.v & 0xFFFF);
+          } else if (t === 4) {
+            writeI32(out, val.v | 0);
+          } else if (t === 8) {
+            writeUtf8(out, val.v);
+          } else if (t === 18) {
+            var keys = Object.keys(val.v);
+            writeU16(out, keys.length & 0xFFFF);
+            for (var i = 0; i < keys.length; i++) {
+              writeUtf8(out, keys[i]);
+              encodeVal(out, val.v[keys[i]]);
+            }
+          }
+        }
+
+        function encodePacket(ctrl, action, paramsObj) {
+          var body = [];
+          encodeVal(body, sfsObj({
+            c: sfsByte(ctrl),
+            a: sfsShort(action),
+            p: paramsObj || sfsObj({})
+          }));
+          var hdr;
+          if (body.length > 65335) {
+            hdr = [
+              0x88,
+              (body.length >>> 24) & 0xFF,
+              (body.length >>> 16) & 0xFF,
+              (body.length >>> 8) & 0xFF,
+              body.length & 0xFF
+            ];
+          } else {
+            hdr = [0x80, (body.length >>> 8) & 0xFF, body.length & 0xFF];
+          }
+          var pkt = new Uint8Array(hdr.length + body.length);
+          pkt.set(hdr, 0);
+          pkt.set(body, hdr.length);
+          return pkt;
+        }
+
+        function decodeVal(view, bytes, state, depth) {
+          if (depth > 16 || state.pos >= state.end) return null;
+          var tag = bytes[state.pos++];
+          var len, i, arr, obj, klen, key;
+          switch (tag) {
+            case 0: return null;
+            case 1:
+              if (state.pos + 1 > state.end) return null;
+              return bytes[state.pos++] !== 0;
+            case 2:
+              if (state.pos + 1 > state.end) return null;
+              return bytes[state.pos++];
+            case 3:
+              if (state.pos + 2 > state.end) return null;
+              var i16 = view.getInt16(state.pos, false);
+              state.pos += 2;
+              return i16;
+            case 4:
+              if (state.pos + 4 > state.end) return null;
+              var i32 = view.getInt32(state.pos, false);
+              state.pos += 4;
+              return i32;
+            case 5:
+              if (state.pos + 8 > state.end) return null;
+              var hi = view.getInt32(state.pos, false);
+              var lo = view.getUint32(state.pos + 4, false);
+              state.pos += 8;
+              return hi * 4294967296 + lo;
+            case 6:
+              if (state.pos + 4 > state.end) return null;
+              var f32 = view.getFloat32(state.pos, false);
+              state.pos += 4;
+              return f32;
+            case 7:
+              if (state.pos + 8 > state.end) return null;
+              var f64 = view.getFloat64(state.pos, false);
+              state.pos += 8;
+              return f64;
+            case 8:
+              if (state.pos + 2 > state.end) return null;
+              len = view.getUint16(state.pos, false);
+              state.pos += 2;
+              if (state.pos + len > state.end) return null;
+              var str = dec.decode(bytes.subarray(state.pos, state.pos + len));
+              state.pos += len;
+              return str;
+            case 9:
+              if (state.pos + 2 > state.end) return null;
+              len = view.getUint16(state.pos, false);
+              state.pos += 2;
+              if (state.pos + len > state.end) return null;
+              arr = [];
+              for (i = 0; i < len; i++) arr.push(bytes[state.pos++] !== 0);
+              return arr;
+            case 10:
+              if (state.pos + 4 > state.end) return null;
+              len = view.getInt32(state.pos, false);
+              state.pos += 4;
+              if (len < 0 || state.pos + len > state.end) return null;
+              var bin = bytes.slice(state.pos, state.pos + len);
+              state.pos += len;
+              return bin;
+            case 11:
+              if (state.pos + 2 > state.end) return null;
+              len = view.getUint16(state.pos, false);
+              state.pos += 2;
+              if (state.pos + len * 2 > state.end) return null;
+              arr = [];
+              for (i = 0; i < len; i++) {
+                arr.push(view.getInt16(state.pos, false));
+                state.pos += 2;
+              }
+              return arr;
+            case 12:
+              if (state.pos + 2 > state.end) return null;
+              len = view.getUint16(state.pos, false);
+              state.pos += 2;
+              if (state.pos + len * 4 > state.end) return null;
+              arr = [];
+              for (i = 0; i < len; i++) {
+                arr.push(view.getInt32(state.pos, false));
+                state.pos += 4;
+              }
+              return arr;
+            case 13:
+              if (state.pos + 2 > state.end) return null;
+              len = view.getUint16(state.pos, false);
+              state.pos += 2;
+              if (state.pos + len * 8 > state.end) return null;
+              arr = [];
+              for (i = 0; i < len; i++) {
+                var lh = view.getInt32(state.pos, false);
+                var ll = view.getUint32(state.pos + 4, false);
+                state.pos += 8;
+                arr.push(lh * 4294967296 + ll);
+              }
+              return arr;
+            case 14:
+              if (state.pos + 2 > state.end) return null;
+              len = view.getUint16(state.pos, false);
+              state.pos += 2;
+              if (state.pos + len * 4 > state.end) return null;
+              arr = [];
+              for (i = 0; i < len; i++) {
+                arr.push(view.getFloat32(state.pos, false));
+                state.pos += 4;
+              }
+              return arr;
+            case 15:
+              if (state.pos + 2 > state.end) return null;
+              len = view.getUint16(state.pos, false);
+              state.pos += 2;
+              if (state.pos + len * 8 > state.end) return null;
+              arr = [];
+              for (i = 0; i < len; i++) {
+                arr.push(view.getFloat64(state.pos, false));
+                state.pos += 8;
+              }
+              return arr;
+            case 16:
+              if (state.pos + 2 > state.end) return null;
+              len = view.getUint16(state.pos, false);
+              state.pos += 2;
+              arr = [];
+              for (i = 0; i < len; i++) {
+                if (state.pos + 2 > state.end) return null;
+                klen = view.getUint16(state.pos, false);
+                state.pos += 2;
+                if (state.pos + klen > state.end) return null;
+                arr.push(dec.decode(bytes.subarray(state.pos, state.pos + klen)));
+                state.pos += klen;
+              }
+              return arr;
+            case 17:
+              if (state.pos + 2 > state.end) return null;
+              len = view.getInt16(state.pos, false);
+              state.pos += 2;
+              if (len < 0) return null;
+              arr = [];
+              for (i = 0; i < len; i++) arr.push(decodeVal(view, bytes, state, depth + 1));
+              return arr;
+            case 18:
+              if (state.pos + 2 > state.end) return null;
+              len = view.getInt16(state.pos, false);
+              state.pos += 2;
+              if (len < 0) return null;
+              obj = {};
+              for (i = 0; i < len; i++) {
+                if (state.pos + 2 > state.end) return null;
+                klen = view.getUint16(state.pos, false);
+                state.pos += 2;
+                if (state.pos + klen > state.end) return null;
+                key = dec.decode(bytes.subarray(state.pos, state.pos + klen));
+                state.pos += klen;
+                obj[key] = decodeVal(view, bytes, state, depth + 1);
+              }
+              return obj;
+            case 20:
+              if (state.pos + 4 > state.end) return null;
+              len = view.getInt32(state.pos, false);
+              state.pos += 4;
+              if (len < 0 || state.pos + len > state.end) return null;
+              var txt = dec.decode(bytes.subarray(state.pos, state.pos + len));
+              state.pos += len;
+              return txt;
+            default:
+              return null;
+          }
+        }
+
+        function decodePacket(buf) {
+          if (!buf || buf.byteLength < 4) return null;
+          var bytes = new Uint8Array(buf);
+          var view = new DataView(buf);
+          var flags = bytes[0];
+          if ((flags & 0x80) === 0 || (flags & 0x20) !== 0) return null;
+          var pos = 1;
+          var plen = 0;
+          if ((flags & 0x08) !== 0) {
+            if (bytes.length < 5) return null;
+            plen = view.getUint32(1, false);
+            pos = 5;
+          } else {
+            plen = view.getUint16(1, false);
+            pos = 3;
+          }
+          if (pos + plen > bytes.length) return null;
+          var root = decodeVal(view, bytes, { pos: pos, end: pos + plen }, 0);
+          if (!root || typeof root !== 'object') return null;
+          return {
+            c: typeof root.c === 'number' ? root.c : -1,
+            a: typeof root.a === 'number' ? root.a : -1,
+            p: (root.p && typeof root.p === 'object') ? root.p : {}
+          };
+        }
+
+        function serializeLookForMp() {
+          var fallback = '1,0xfdeee6,0x543525,0,1,squint,empty,char1,1,char2,char1,1,empty,empty,empty,empty,empty';
+          if (!cGetLookJson) return fallback;
+          var look = null;
+          try { look = JSON.parse(cGetLookJson()); } catch (_) {}
+          if (!look) return fallback;
+          var gCode = (String(look.gender || '').toLowerCase() === 'female') ? '0' : '1';
+          var skinHex = '0x' + ((look.skinColor >>> 0) & 0xFFFFFF).toString(16).padStart(6, '0');
+          var hairHex = '0x' + ((look.hairColor >>> 0) & 0xFFFFFF).toString(16).padStart(6, '0');
+          function clean(v, defVal) {
+            var s = String(v == null ? '' : v).trim();
+            return s ? s.replace(/,/g, '') : defVal;
+          }
+          return [
+            gCode,
+            skinHex,
+            hairHex,
+            '0',
+            '1',
+            clean(look.eyeState, 'squint'),
+            clean(look.marks, 'empty'),
+            clean(look.pants, 'char1'),
+            '1',
+            clean(look.shirt, 'char2'),
+            clean(look.hair, 'bald'),
+            clean(look.mouth, '1'),
+            clean(look.item, 'empty'),
+            clean(look.pack, 'empty'),
+            clean(look.facial, 'empty'),
+            clean(look.overshirt, 'empty'),
+            clean(look.overpants, 'empty')
+          ].join(',');
+        }
+
+        function readPlayerStats() {
+          if (!mod || !cGetStats) return null;
+          try {
+            if (!statsBufPtr) statsBufPtr = mod._malloc(1024);
+            var n = cGetStats(statsBufPtr, 1024);
+            if (n <= 0) return null;
+            return JSON.parse(mod.UTF8ToString(statsBufPtr));
+          } catch (_) {
+            return null;
+          }
+        }
+
+        function currentUsername() {
+          return (authUser && String(authUser).trim()) ? String(authUser).trim() : ('Guest_' + guestTag);
+        }
+
+        var ws = null;
+        var loggedIn = false;
+        var myUserId = 0;
+        var roomId = -1;
+        var joinedRoomName = '';
+        var targetRoom = '';
+        var pingTimer = null;
+        var syncTimer = null;
+        var reconnectTimer = null;
+        var backoffMs = 1500;
+        var lastX = NaN;
+        var lastY = NaN;
+        var lastF = -1;
+        var lastL = '';
+        var lastU = '';
+        var lastSentAt = 0;
+
+        function clearTimers() {
+          if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+          if (syncTimer) { clearInterval(syncTimer); syncTimer = null; }
+        }
+
+        function sendPkt(ctrl, action, params) {
+          if (!ws || ws.readyState !== 1) return false;
+          try {
+            ws.send(encodePacket(ctrl, action, params));
+            return true;
+          } catch (_) {
+            return false;
+          }
+        }
+
+        function joinRoom(roomName) {
+          if (!roomName || !loggedIn) return;
+          roomId = -1;
+          joinedRoomName = '';
+          sendPkt(0, 4, sfsObj({ n: sfsStr(roomName) }));
+        }
+
+        function sendPosition(force) {
+          if (!loggedIn || roomId < 0 || !ws || ws.readyState !== 1) return;
+          var stats = readPlayerStats();
+          if (!stats || stats.screen !== 2) return;
+          var x = Math.round(stats.player_x || 0);
+          var y = Math.round(stats.player_y || 0);
+          var f = stats.facing_left ? 1 : 0;
+          var u = currentUsername();
+          var l = serializeLookForMp();
+          var now = Date.now();
+          var changed = (x !== lastX || y !== lastY || f !== lastF || l !== lastL || u !== lastU);
+          if (!force && !changed && (now - lastSentAt) < 8000) return;
+
+          lastX = x;
+          lastY = y;
+          lastF = f;
+          lastL = l;
+          lastU = u;
+          lastSentAt = now;
+
+          var payload = JSON.stringify({ t: 'pos', x: x, y: y, f: f, u: u, l: l });
+          sendPkt(0, 7, sfsObj({
+            t: sfsByte(0),
+            r: sfsInt(roomId),
+            m: sfsStr(payload)
+          }));
+        }
+
+        function scheduleReconnect() {
+          if (!targetRoom || reconnectTimer) return;
+          var delay = backoffMs;
+          backoffMs = Math.min(20000, Math.round(backoffMs * 1.8));
+          reconnectTimer = setTimeout(function () {
+            reconnectTimer = null;
+            if (targetRoom) connect();
+          }, delay);
+        }
+
+        function onPacket(pkt) {
+          if (!pkt || pkt.c !== 0) return;
+          var p = pkt.p || {};
+          if (pkt.a === 0) {
+            sendPkt(0, 1, sfsObj({
+              zn: sfsStr('Poptropica'),
+              un: sfsStr(currentUsername()),
+              pw: sfsStr('')
+            }));
+          } else if (pkt.a === 1) {
+            myUserId = (typeof p.id === 'number') ? p.id : 0;
+            loggedIn = true;
+            clearTimers();
+            pingTimer = setInterval(function () {
+              sendPkt(0, 29, sfsObj({}));
+            }, 20000);
+            syncTimer = setInterval(function () {
+              sendPosition(false);
+            }, 250);
+            if (targetRoom) joinRoom(targetRoom);
+          } else if (pkt.a === 4) {
+            roomId = (Array.isArray(p.r) && typeof p.r[0] === 'number') ? p.r[0] : -1;
+            joinedRoomName = (Array.isArray(p.r) && typeof p.r[1] === 'string') ? p.r[1] : targetRoom;
+            lastX = NaN;
+            lastY = NaN;
+            if (roomId >= 0) sendPosition(true);
+          } else if (pkt.a === 1000) {
+            if (roomId >= 0) sendPosition(true);
+          } else if (pkt.a === 1004) {
+            var leftId = (typeof p.u === 'number') ? p.u : 0;
+            if (leftId > 0 && leftId !== myUserId && cMpPeerRemove) {
+              cMpPeerRemove(leftId);
+            }
+          } else if (pkt.a === 7) {
+            var uid = (typeof p.u === 'number') ? p.u : 0;
+            if (uid <= 0 || uid === myUserId) return;
+            if (roomId >= 0 && typeof p.r === 'number' && p.r !== roomId) return;
+            if (typeof p.m !== 'string' || !p.m) return;
+            var msg = null;
+            try { msg = JSON.parse(p.m); } catch (_) { return; }
+            if (!msg || msg.t !== 'pos') return;
+            if (typeof msg.x !== 'number' || typeof msg.y !== 'number') return;
+            if (!isFinite(msg.x) || !isFinite(msg.y)) return;
+            if (cMpPeerUpdate) {
+              cMpPeerUpdate(
+                uid,
+                String(msg.u || 'Poptropican').slice(0, 60),
+                msg.x,
+                msg.y,
+                msg.f ? 1 : 0,
+                String(msg.l || '').slice(0, 250)
+              );
+            }
+          }
+        }
+
+        function connect() {
+          if (!cfg.wsUrl || typeof WebSocket !== 'function') return;
+          if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+          if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+          try {
+            var sock = new WebSocket(cfg.wsUrl);
+            sock.binaryType = 'arraybuffer';
+            ws = sock;
+            sock.onopen = function () {
+              if (ws !== sock) return;
+              backoffMs = 1500;
+              sendPkt(0, 0, sfsObj({
+                api: sfsStr('1.7.15'),
+                cl: sfsStr('PoppyTroppyWASM')
+              }));
+            };
+            sock.onmessage = function (ev) {
+              if (ws !== sock) return;
+              try {
+                if (ev.data instanceof ArrayBuffer) {
+                  onPacket(decodePacket(ev.data));
+                }
+              } catch (_) {}
+            };
+            sock.onerror = function () {
+              if (ws !== sock) return;
+              try { sock.close(); } catch (_) {}
+            };
+            sock.onclose = function () {
+              if (ws !== sock) return;
+              ws = null;
+              loggedIn = false;
+              roomId = -1;
+              joinedRoomName = '';
+              clearTimers();
+              if (targetRoom) scheduleReconnect();
+            };
+          } catch (_) {
+            ws = null;
+            scheduleReconnect();
+          }
+        }
+
+        return {
+          enterScene: function (island, sceneName) {
+            if (!island || !sceneName) return;
+            var nextRoom = String(island) + '_' + String(sceneName);
+            targetRoom = nextRoom;
+            lastX = NaN;
+            lastY = NaN;
+            if (ws && ws.readyState === 1 && loggedIn) {
+              if (joinedRoomName !== nextRoom) {
+                joinRoom(nextRoom);
+              } else {
+                sendPosition(true);
+              }
+            } else {
+              connect();
+            }
+          },
+          notifyLookChanged: function () {
+            lastL = '';
+            sendPosition(true);
+          },
+          disconnect: function () {
+            targetRoom = '';
+            loggedIn = false;
+            roomId = -1;
+            joinedRoomName = '';
+            clearTimers();
+            if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+            if (cMpClear) cMpClear();
+            if (ws) {
+              var old = ws;
+              ws = null;
+              try { old.close(); } catch (_) {}
+            }
+          }
+        };
+      })();
+
+      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261216i'; } })]).then(function (results) {
         mod = results[1];
         cInit = mod.cwrap('popc_init', 'number', ['number', 'number']);
         cResize = mod.cwrap('popc_resize', null, ['number', 'number']);
@@ -7153,6 +7704,10 @@
         cSetLookColor = mod.cwrap('popc_set_look_color', null, ['number', 'number']);
         cSetLookPart = mod.cwrap('popc_set_look_part', null, ['string', 'string']);
         cLogout = mod.cwrap('popc_logout', null, []);
+        cMpPeerUpdate = mod.cwrap('popc_mp_peer_update', null, ['number', 'string', 'number', 'number', 'number', 'string']);
+        cMpPeerRemove = mod.cwrap('popc_mp_peer_remove', null, ['number']);
+        cMpClear = mod.cwrap('popc_mp_clear', null, []);
+        cGetStats = mod.cwrap('popc_get_stats', 'number', ['number', 'number']);
         cFrame = mod.cwrap('popc_frame', null, ['number']);
         cKey = mod.cwrap('popc_key', null, ['number', 'number']);
         cPointer = mod.cwrap('popc_pointer', null, ['number', 'number', 'number']);

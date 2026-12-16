@@ -24,6 +24,8 @@
 #define POPC_MAX_QUICKPICK      16
 #define POPC_MAX_EVENTS         64
 #define POPC_MAX_CHOICES        6
+#define POPC_MAX_MP_PEERS       16
+#define POPC_MP_PEER_TIMEOUT_S  18.0f
 
 /* Extra UI event IDs handled in popc_ui_event() without modifying pop_dom.h. */
 #define POPC_UI_HUD_QUESTS          14
@@ -139,6 +141,21 @@ typedef struct {
 } popc_dialog_state_t;
 
 typedef struct {
+    bool active;
+    int id;
+    char name[64];
+    float x;
+    float y;
+    float target_x;
+    float target_y;
+    bool facing_left;
+    float walk_time;
+    float last_seen;
+    char look_raw[256];
+    PopAvatarLook look;
+} popc_mp_peer_t;
+
+typedef struct {
     PopElem title_screen;
     PopElem login_modal;
     PopElem login_user;
@@ -174,6 +191,7 @@ typedef struct {
     PopAvatarLook player_look;
     PopAvatarLook npc_looks[POP_MAX_NPCS];
     size_t npc_look_count;
+    popc_mp_peer_t mp_peers[POPC_MAX_MP_PEERS];
 
     popc_part_gaf_t part_gafs[POPC_MAX_PART_GAFS];
     size_t part_gaf_count;
@@ -540,6 +558,36 @@ EM_JS(void, js_draw_door_label, (float sx, float sy, const char *label_ptr), {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#0f4a9c';
     ctx.fillText(label, cx, by + th * 0.5 + 0.5);
+    ctx.restore();
+});
+
+EM_JS(void, js_draw_peer_nametag, (float sx, float sy, const char *name_ptr), {
+    if (typeof window === 'undefined') return;
+    var ctx = window.__popcCtx;
+    if (!ctx) return;
+    var label = UTF8ToString(name_ptr);
+    if (!label) return;
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.font = '700 12px "BillyBold", "Montserrat", sans-serif';
+    var tw = Math.min(180, Math.max(40, ctx.measureText(label).width + 16));
+    var th = 21;
+    var bx = sx - tw * 0.5;
+    var by = sy - th * 0.5;
+
+    ctx.fillStyle = 'rgba(15, 35, 68, 0.68)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, tw, th, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(label, sx, sy + 0.5, tw - 10);
     ctx.restore();
 });
 
@@ -1922,6 +1970,7 @@ static void begin_scene_travel_with_spawn(const char *island, const char *scene_
 
     dialog_close();
     reset_scene_transient_state();
+    memset(g.mp_peers, 0, sizeof(g.mp_peers));
     g.menu_tray_open = false;
     g.has_pending_spawn = has_spawn;
     g.pending_spawn_x = sx;
@@ -3299,6 +3348,7 @@ void popc_ui_event(int event_id) {
 
         case POP_UI_BACK_TO_TITLE:
             dialog_close();
+            memset(g.mp_peers, 0, sizeof(g.mp_peers));
             g.active_modal = 0;
             g.menu_tray_open = false;
             g.screen = POP_SCREEN_TITLE;
@@ -3490,6 +3540,7 @@ void popc_set_look_part(const char *slot, const char *part_name) {
 EMSCRIPTEN_KEEPALIVE
 void popc_logout(void) {
     dialog_close();
+    memset(g.mp_peers, 0, sizeof(g.mp_peers));
     g.logged_in = false;
     g.active_modal = 0;
     g.menu_tray_open = false;
@@ -3502,6 +3553,87 @@ void popc_logout(void) {
     }
     sync_ui_dom();
     js_play_music("music/poptropica_menu_theme.mp3");
+}
+
+EMSCRIPTEN_KEEPALIVE
+void popc_mp_clear(void) {
+    memset(g.mp_peers, 0, sizeof(g.mp_peers));
+}
+
+EMSCRIPTEN_KEEPALIVE
+void popc_mp_peer_remove(int peer_id) {
+    if (peer_id <= 0) return;
+    for (int i = 0; i < POPC_MAX_MP_PEERS; i++) {
+        if (g.mp_peers[i].active && g.mp_peers[i].id == peer_id) {
+            g.mp_peers[i].active = false;
+            return;
+        }
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE
+void popc_mp_peer_update(int peer_id, const char *name, float x, float y,
+                         int facing_left, const char *look_str) {
+    if (peer_id <= 0) return;
+
+    int slot = -1;
+    int free_slot = -1;
+    int oldest_slot = 0;
+    float oldest_seen = g.sim_elapsed + 1.0f;
+
+    for (int i = 0; i < POPC_MAX_MP_PEERS; i++) {
+        if (g.mp_peers[i].active) {
+            if (g.mp_peers[i].id == peer_id) {
+                slot = i;
+                break;
+            }
+            if (g.mp_peers[i].last_seen < oldest_seen) {
+                oldest_seen = g.mp_peers[i].last_seen;
+                oldest_slot = i;
+            }
+        } else if (free_slot < 0) {
+            free_slot = i;
+        }
+    }
+
+    bool is_new = false;
+    if (slot < 0) {
+        slot = (free_slot >= 0) ? free_slot : oldest_slot;
+        is_new = true;
+    }
+
+    popc_mp_peer_t *p = &g.mp_peers[slot];
+    if (is_new) {
+        memset(p, 0, sizeof(*p));
+        p->active = true;
+        p->id = peer_id;
+        p->x = x;
+        p->y = y;
+        pop_avatar_look_init_defaults(&p->look);
+    }
+
+    p->target_x = x;
+    p->target_y = y;
+    p->facing_left = (facing_left != 0);
+    p->last_seen = g.sim_elapsed;
+
+    if (name && name[0]) {
+        snprintf(p->name, sizeof(p->name), "%s", name);
+    } else if (is_new) {
+        snprintf(p->name, sizeof(p->name), "Poptropican");
+    }
+
+    if (look_str && look_str[0]) {
+        if (is_new || strcmp(p->look_raw, look_str) != 0) {
+            snprintf(p->look_raw, sizeof(p->look_raw), "%s", look_str);
+            if (!pop_avatar_parse_look_string(p->look_raw, &p->look)) {
+                pop_avatar_look_init_defaults(&p->look);
+            }
+            request_look_parts(&p->look);
+        }
+    } else if (is_new) {
+        request_look_parts(&p->look);
+    }
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -4022,6 +4154,33 @@ void popc_frame(double raw_dt) {
         }
     }
 
+    /* Smoothly interpolate active remote multiplayer peers and expire stale ones. */
+    {
+        float mp_dt = (float)raw_dt;
+        float lerp_alpha = clampf(1.0f - expf(-10.0f * mp_dt), 0.0f, 1.0f);
+        for (int i = 0; i < POPC_MAX_MP_PEERS; i++) {
+            popc_mp_peer_t *p = &g.mp_peers[i];
+            if (!p->active) continue;
+            if ((g.sim_elapsed - p->last_seen) > POPC_MP_PEER_TIMEOUT_S) {
+                p->active = false;
+                continue;
+            }
+            float dx = p->target_x - p->x;
+            float dy = p->target_y - p->y;
+            float dist2 = dx * dx + dy * dy;
+            if (dist2 > 640.0f * 640.0f) {
+                p->x = p->target_x;
+                p->y = p->target_y;
+            } else {
+                p->x += dx * lerp_alpha;
+                p->y += dy * lerp_alpha;
+            }
+            if (dist2 > 9.0f) {
+                p->walk_time += mp_dt;
+            }
+        }
+    }
+
     bool want_kb_jump = (!login_over_world && !g.dialog.active && g.active_modal == 0)
         ? (g.jump_queued || g.key_jump || g.key_up)
         : false;
@@ -4267,6 +4426,29 @@ void popc_frame(double raw_dt) {
         }
     }
 
+    /* Remote multiplayer peers in the same scene. */
+    for (int i = 0; i < POPC_MAX_MP_PEERS; i++) {
+        const popc_mp_peer_t *p = &g.mp_peers[i];
+        if (!p->active) continue;
+        float sx = p->x - cam_x;
+        float sy = p->y - cam_y;
+        if (sx < -100.0f || sx > (float)g.view_w + 100.0f) continue;
+
+        float dx = p->target_x - p->x;
+        float dy = p->target_y - p->y;
+        bool moving = (dx * dx + dy * dy) > 9.0f;
+        draw_avatar_instance(
+            -1, sx, sy, g.rig.scale,
+            p->facing_left,
+            moving ? POP_ANIM_WALK : POP_ANIM_STAND,
+            moving ? p->walk_time : g.sim_elapsed,
+            false, 0.0f, &p->look
+        );
+        if (p->name[0]) {
+            js_draw_peer_nametag(sx, sy - 110.0f, p->name);
+        }
+    }
+
     /* Playable Poptropican character rendered with real Poptropica rig + GAF parts. */
     PopAnimId pl_anim = POP_ANIM_STAND;
     float pl_time = g.sim_elapsed;
@@ -4347,18 +4529,22 @@ void popc_frame(double raw_dt) {
 EMSCRIPTEN_KEEPALIVE
 int popc_get_stats(char *out_buf, int out_cap) {
     if (!out_buf || out_cap <= 0) return 0;
+    int mp_count = 0;
+    for (int i = 0; i < POPC_MAX_MP_PEERS; i++) {
+        if (g.mp_peers[i].active) mp_count++;
+    }
     int n = snprintf(
         out_buf, (size_t)out_cap,
         "{\"island\":\"%s\",\"scene\":\"%s\",\"screen\":%d,"
-        "\"player_x\":%.1f,\"player_y\":%.1f,\"grounded\":%d,"
+        "\"player_x\":%.1f,\"player_y\":%.1f,\"facing_left\":%d,\"grounded\":%d,"
         "\"camera_x\":%.1f,\"camera_y\":%.1f,\"floor_y\":%.1f,"
         "\"hit_w\":%d,\"hit_h\":%d,\"quickpick_count\":%zu,"
-        "\"part_gafs\":%zu,\"npcs\":%zu,\"doors\":%zu,\"music\":\"%s\",\"fps\":%.1f}",
+        "\"part_gafs\":%zu,\"npcs\":%zu,\"mp_peers\":%d,\"doors\":%zu,\"music\":\"%s\",\"fps\":%.1f}",
         g.island, g.scene_name, (int)g.screen,
-        g.render.player_x, g.render.player_y, g.eng.player.grounded ? 1 : 0,
+        g.render.player_x, g.render.player_y, g.eng.player.facing_left ? 1 : 0, g.eng.player.grounded ? 1 : 0,
         g.render.camera_x, g.render.camera_y, g.scene_floor_y,
         g.hit_w, g.hit_h, g.quickpick_count,
-        g.part_gaf_count, g.render.npc_count, g.door_count, g.scene_music, g.fps_display
+        g.part_gaf_count, g.render.npc_count, mp_count, g.door_count, g.scene_music, g.fps_display
     );
     return n > 0 ? n : 0;
 }
