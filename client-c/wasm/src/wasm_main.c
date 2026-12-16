@@ -95,6 +95,8 @@ typedef struct {
     float top;
     float right;
     float bottom;
+    float dest_x;
+    float dest_y;
     char id[48];
     char label[48];
     char target_island[48];
@@ -103,6 +105,9 @@ typedef struct {
     bool has_target;
     bool has_bounds;
     bool is_map_exit;
+    bool has_dest_spawn;
+    bool has_dest_dir;
+    bool dest_facing_left;
 } popc_door_view_t;
 
 typedef struct {
@@ -184,6 +189,13 @@ typedef struct {
 
     char island[64];
     char scene_name[64];
+    char prev_island[64];
+    char prev_scene_name[64];
+    bool has_pending_spawn;
+    float pending_spawn_x;
+    float pending_spawn_y;
+    bool has_pending_spawn_dir;
+    bool pending_spawn_facing_left;
     char scene_music[96];
     float scene_music_volume;
     bool scene_music_loop;
@@ -582,9 +594,104 @@ static void copy_pop_str(pop_str_t s, char *dst, size_t cap) {
     dst[n] = '\0';
 }
 
+static char ascii_tolower(char c) {
+    return (c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c;
+}
+
+static bool ascii_ieq_cstr(const char *a, const char *b) {
+    if (!a || !b) return false;
+    while (*a && *b) {
+        if (ascii_tolower(*a) != ascii_tolower(*b)) return false;
+        a++;
+        b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static bool ascii_starts_with_ci_cstr(const char *s, const char *prefix) {
+    if (!s || !prefix) return false;
+    while (*prefix) {
+        if (!*s) return false;
+        if (ascii_tolower(*s) != ascii_tolower(*prefix)) return false;
+        s++;
+        prefix++;
+    }
+    return true;
+}
+
+static bool ascii_ieq_no_underscore(const char *a, const char *b) {
+    if (!a || !b) return false;
+    while (*a || *b) {
+        while (*a == '_') a++;
+        while (*b == '_') b++;
+        if (!*a || !*b) return *a == '\0' && *b == '\0';
+        if (ascii_tolower(*a) != ascii_tolower(*b)) return false;
+        a++;
+        b++;
+    }
+    return true;
+}
+
+/*
+ * Match door IDs against suffixed GAF trigger variants such as
+ * doorBaron -> doorBaron6 or exitToMapLeft -> exitToMapLeftA.
+ */
+static bool is_trigger_variant_match(const char *door_id, const char *trig_name) {
+    if (!door_id || !door_id[0] || !trig_name || !trig_name[0]) return false;
+    const char *a = door_id;
+    const char *b = trig_name;
+    while (*a) {
+        while (*a == '_') a++;
+        while (*b == '_') b++;
+        if (!*a) break;
+        if (!*b || ascii_tolower(*a) != ascii_tolower(*b)) return false;
+        a++;
+        b++;
+    }
+    while (*b == '_') b++;
+    if (!*b) return true;
+
+    size_t rem_len = strlen(b);
+    if (rem_len > 3) return false;
+
+    bool all_digits = true;
+    for (size_t i = 0; i < rem_len; i++) {
+        if (b[i] < '0' || b[i] > '9') {
+            all_digits = false;
+            break;
+        }
+    }
+    if (all_digits) return true;
+
+    /* Single trailing letter variant (e.g. exitToMapLeftA) or digits + single letter (doorBaron6A). */
+    bool last_is_alpha = ((b[rem_len - 1] >= 'A' && b[rem_len - 1] <= 'Z') ||
+                          (b[rem_len - 1] >= 'a' && b[rem_len - 1] <= 'z'));
+    if (last_is_alpha) {
+        for (size_t i = 0; i + 1 < rem_len; i++) {
+            if (b[i] < '0' || b[i] > '9') return false;
+        }
+        return true;
+    }
+    return false;
+}
+
 static bool parse_door_target(const char *raw, char *out_island, size_t island_cap,
                               char *out_scene, size_t scene_cap) {
     if (!raw || !raw[0]) return false;
+
+    /* adScene placeholder doors ("dest") return to the previous scene or open the Map. */
+    if (ascii_ieq_cstr(raw, "dest")) {
+        if (g.prev_island[0] && g.prev_scene_name[0] &&
+            (!ascii_ieq_cstr(g.prev_island, g.island) ||
+             !ascii_ieq_cstr(g.prev_scene_name, g.scene_name))) {
+            snprintf(out_island, island_cap, "%s", g.prev_island);
+            snprintf(out_scene, scene_cap, "%s", g.prev_scene_name);
+        } else {
+            snprintf(out_island, island_cap, "map");
+            snprintf(out_scene, scene_cap, "map");
+        }
+        return true;
+    }
 
     const char *parts[8];
     size_t lens[8];
@@ -601,6 +708,16 @@ static bool parse_door_target(const char *raw, char *out_island, size_t island_c
             p += lens[count];
         }
         count++;
+    }
+
+    /* Any *.map.Map or *.Map target routes to the Island Map modal. */
+    if (count >= 1 && lens[count - 1] == 3 &&
+        ascii_tolower(parts[count - 1][0]) == 'm' &&
+        ascii_tolower(parts[count - 1][1]) == 'a' &&
+        ascii_tolower(parts[count - 1][2]) == 'p') {
+        snprintf(out_island, island_cap, "map");
+        snprintf(out_scene, scene_cap, "map");
+        return true;
     }
 
     const char *isl = NULL;
@@ -1071,10 +1188,27 @@ static bool has_event(const char *ev) {
 
 static bool is_npc_visible(const pop_npc_t *N) {
     if (!N) return false;
-    if (N->event.len == 0) return true;
-    char ev[64];
-    copy_pop_str(N->event, ev, sizeof(ev));
-    return has_event(ev);
+    if (N->event.len > 0) {
+        char ev[64];
+        copy_pop_str(N->event, ev, sizeof(ev));
+        return has_event(ev);
+    }
+    /*
+     * Match Poptropica NpcGroup override semantics: if an event-gated <npc>
+     * with the same id is currently active, hide the base <npc> so updated
+     * positions, skins, and quest markers take effect immediately.
+     */
+    for (size_t i = 0; i < g.scene.npc_count; i++) {
+        const pop_npc_t *O = &g.scene.npcs[i];
+        if (O == N || O->event.len == 0) continue;
+        if (!pop_str_eq_slice(O->id, N->id)) continue;
+        char oev[64];
+        copy_pop_str(O->event, oev, sizeof(oev));
+        if (has_event(oev)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static bool is_npc_quest_marker_active(const pop_npc_t *N) {
@@ -1179,14 +1313,30 @@ static void sync_ui_dom(void) {
     }
 }
 
-static void begin_scene_travel(const char *island, const char *scene_name) {
+static void begin_scene_travel_with_spawn(const char *island, const char *scene_name,
+                                          bool has_spawn, float sx, float sy,
+                                          bool has_dir, bool facing_left) {
+    const char *dst_island = (island && island[0]) ? island : "hub";
+    const char *dst_scene = (scene_name && scene_name[0]) ? scene_name : "homeHub";
+
+    if (g.scene_loaded && g.island[0] && g.scene_name[0] &&
+        (!ascii_ieq_cstr(g.island, dst_island) || !ascii_ieq_cstr(g.scene_name, dst_scene))) {
+        snprintf(g.prev_island, sizeof(g.prev_island), "%s", g.island);
+        snprintf(g.prev_scene_name, sizeof(g.prev_scene_name), "%s", g.scene_name);
+    }
+
     dialog_close();
     g.pending_interact_npc = -1;
     g.pending_interact_door = -1;
     g.menu_tray_open = false;
-    snprintf(g.island, sizeof(g.island), "%s", (island && island[0]) ? island : "hub");
-    snprintf(g.scene_name, sizeof(g.scene_name), "%s",
-             (scene_name && scene_name[0]) ? scene_name : "homeHub");
+    g.has_pending_spawn = has_spawn;
+    g.pending_spawn_x = sx;
+    g.pending_spawn_y = sy;
+    g.has_pending_spawn_dir = has_dir;
+    g.pending_spawn_facing_left = facing_left;
+
+    snprintf(g.island, sizeof(g.island), "%s", dst_island);
+    snprintf(g.scene_name, sizeof(g.scene_name), "%s", dst_scene);
     g.active_modal = 0;
     g.screen = POP_SCREEN_LOADING;
 
@@ -1196,6 +1346,10 @@ static void begin_scene_travel(const char *island, const char *scene_name) {
     sync_ui_dom();
 
     js_request_scene(g.island, g.scene_name);
+}
+
+static void begin_scene_travel(const char *island, const char *scene_name) {
+    begin_scene_travel_with_spawn(island, scene_name, false, 0.0f, 0.0f, false, false);
 }
 
 /* =========================================================================
@@ -1350,7 +1504,9 @@ static void dialog_start_for_npc(const char *npc_id) {
     for (size_t i = 0; i < g.scene.dialog_count; i++) {
         const pop_dialog_entry_t *E = &g.scene.dialogs[i];
         if (!pop_str_eq(E->character_id, npc_id)) continue;
-        if (first_any < 0 && E->triggered_by_event.len == 0) first_any = (int)i;
+        if (first_any < 0 && E->event.len == 0 && E->triggered_by_event.len == 0) {
+            first_any = (int)i;
+        }
         if (E->event.len > 0) {
             char ev[64];
             copy_pop_str(E->event, ev, sizeof(ev));
@@ -1386,6 +1542,13 @@ static void dialog_choose(int choice_idx) {
         return;
     }
     const pop_dialog_exchange_t *X = &E->exchanges[ex_i];
+
+    char conv_trig[64], conv_args[128];
+    snprintf(conv_trig, sizeof(conv_trig), "%s", g.dialog.pending_trigger);
+    snprintf(conv_args, sizeof(conv_args), "%s", g.dialog.pending_trigger_args);
+    if ((conv_trig[0] || conv_args[0]) && fire_dialog_trigger(conv_trig, conv_args)) {
+        return;
+    }
 
     char q_trig[64], q_args[128];
     copy_pop_str(X->question_trigger_event, q_trig, sizeof(q_trig));
@@ -1526,18 +1689,6 @@ static void push_word_balloon_to_dom(float cam_x, float cam_y) {
     js_update_word_balloon(1, sx, sy, g.dialog.text, is_player ? 1 : 0, cjson);
 }
 
-static bool ascii_ieq_cstr(const char *a, const char *b) {
-    if (!a || !b) return false;
-    while (*a && *b) {
-        char ca = (*a >= 'A' && *a <= 'Z') ? (char)(*a + ('a' - 'A')) : *a;
-        char cb = (*b >= 'A' && *b <= 'Z') ? (char)(*b + ('a' - 'A')) : *b;
-        if (ca != cb) return false;
-        a++;
-        b++;
-    }
-    return *a == '\0' && *b == '\0';
-}
-
 static void uppercase_ascii_in_place(char *s) {
     if (!s) return;
     for (; *s; s++) {
@@ -1581,6 +1732,23 @@ static void build_scene_doors(void) {
         );
         V->is_map_exit = (V->has_target && ascii_ieq_cstr(V->target_island, "map"));
 
+        if (fabsf(D->x) >= 1.0f || fabsf(D->y) >= 1.0f) {
+            V->dest_x = D->x;
+            V->dest_y = D->y;
+            V->has_dest_spawn = true;
+        }
+        if (D->direction.len > 0) {
+            char dir_buf[16];
+            copy_pop_str(D->direction, dir_buf, sizeof(dir_buf));
+            if (ascii_ieq_cstr(dir_buf, "left")) {
+                V->has_dest_dir = true;
+                V->dest_facing_left = true;
+            } else if (ascii_ieq_cstr(dir_buf, "right")) {
+                V->has_dest_dir = true;
+                V->dest_facing_left = false;
+            }
+        }
+
         float dx = D->x;
         float dy = D->y;
         if (fabsf(dx) < 1.0f && fabsf(dy) < 1.0f) {
@@ -1603,36 +1771,113 @@ static void build_scene_doors(void) {
     }
 }
 
+static void apply_trigger_aabb_to_door(popc_door_view_t *V, const PopGafTrigger *T) {
+    float l = T->left;
+    float r = T->right;
+    float t = T->top;
+    float b = T->bottom;
+    if (r - l < 88.0f) {
+        float cx = (l + r) * 0.5f;
+        l = cx - 44.0f;
+        r = cx + 44.0f;
+    }
+    if (b - t < 110.0f) {
+        t = b - 110.0f;
+    }
+    V->left = l;
+    V->right = r;
+    V->top = t;
+    V->bottom = b;
+    V->x = (l + r) * 0.5f;
+    V->y = b;
+    V->has_bounds = true;
+}
+
 static void sync_doors_from_gaf_triggers(const PopGafScene *S) {
-    if (!S || S->trigger_count == 0 || g.door_count == 0) return;
+    if (!S || S->trigger_count == 0) return;
+
     for (size_t i = 0; i < g.door_count; i++) {
         popc_door_view_t *V = &g.doors[i];
         if (!V->id[0]) continue;
+
+        /*
+         * Match declared doors.xml IDs against GAF named triggers in priority order:
+         * (a) exact case-insensitive match,
+         * (b) underscore-stripped case-insensitive match,
+         * (c) prefix + trailing-digit/letter variant (e.g. doorBaron -> doorBaron6),
+         * preferring the shortest matching trigger name.
+         */
+        const PopGafTrigger *best = NULL;
+        int best_tier = 99;
+        size_t best_len = 0;
+
         for (size_t j = 0; j < S->trigger_count; j++) {
             const PopGafTrigger *T = &S->triggers[j];
-            if (!ascii_ieq_cstr(V->id, T->name)) continue;
-            float l = T->left;
-            float r = T->right;
-            float t = T->top;
-            float b = T->bottom;
-            if (r - l < 88.0f) {
-                float cx = (l + r) * 0.5f;
-                l = cx - 44.0f;
-                r = cx + 44.0f;
+            int tier = 99;
+            if (ascii_ieq_cstr(V->id, T->name)) {
+                tier = 0;
+            } else if (ascii_ieq_no_underscore(V->id, T->name)) {
+                tier = 1;
+            } else if (is_trigger_variant_match(V->id, T->name)) {
+                tier = 2;
             }
-            if (b - t < 110.0f) {
-                t = b - 110.0f;
+            if (tier < 99) {
+                size_t tlen = strlen(T->name);
+                if (!best || tier < best_tier || (tier == best_tier && tlen < best_len)) {
+                    best = T;
+                    best_tier = tier;
+                    best_len = tlen;
+                    if (tier == 0) break;
+                }
             }
-            V->left = l;
-            V->right = r;
-            V->top = t;
-            V->bottom = b;
-            V->x = (l + r) * 0.5f;
-            V->y = b;
-            V->has_bounds = true;
-            break;
+        }
+        if (best) {
+            apply_trigger_aabb_to_door(V, best);
         }
     }
+
+    /*
+     * Synthesize a clickable Map-exit door for any blimp or balloon trigger in
+     * interactive.gaf that is not already covered by a declared door in doors.xml.
+     */
+    for (size_t j = 0; j < S->trigger_count && g.door_count < POPC_MAX_DOORS; j++) {
+        const PopGafTrigger *T = &S->triggers[j];
+        if (!ascii_starts_with_ci_cstr(T->name, "blimp") &&
+            !ascii_starts_with_ci_cstr(T->name, "balloon")) {
+            continue;
+        }
+        float tcx = (T->left + T->right) * 0.5f;
+        float tcy = (T->top + T->bottom) * 0.5f;
+        bool covered = false;
+        for (size_t i = 0; i < g.door_count; i++) {
+            const popc_door_view_t *E = &g.doors[i];
+            if (E->has_bounds &&
+                tcx >= E->left && tcx <= E->right &&
+                tcy >= E->top && tcy <= E->bottom) {
+                covered = true;
+                break;
+            }
+        }
+        if (covered) continue;
+
+        popc_door_view_t *V = &g.doors[g.door_count++];
+        memset(V, 0, sizeof(*V));
+        snprintf(V->id, sizeof(V->id), "%s", T->name);
+        snprintf(V->label, sizeof(V->label), "TRAVEL");
+        snprintf(V->target_island, sizeof(V->target_island), "map");
+        snprintf(V->target_scene, sizeof(V->target_scene), "map");
+        snprintf(V->target_raw, sizeof(V->target_raw), "game.scenes.map.map.Map");
+        V->has_target = true;
+        V->is_map_exit = true;
+        apply_trigger_aabb_to_door(V, T);
+    }
+}
+
+static bool is_aerial_map_door(const popc_door_view_t *D) {
+    if (!D || !D->is_map_exit) return false;
+    return (D->bottom < g.scene_floor_y - 120.0f) ||
+           ascii_starts_with_ci_cstr(D->id, "blimp") ||
+           ascii_starts_with_ci_cstr(D->id, "balloon");
 }
 
 static bool door_contains_point(const popc_door_view_t *D, float wx, float wy) {
@@ -1656,7 +1901,11 @@ static void activate_door(const popc_door_view_t *D) {
         sync_ui_dom();
         return;
     }
-    begin_scene_travel(D->target_island, D->target_scene);
+    begin_scene_travel_with_spawn(
+        D->target_island, D->target_scene,
+        D->has_dest_spawn, D->dest_x, D->dest_y,
+        D->has_dest_dir, D->dest_facing_left
+    );
 }
 
 static int layer_slot_from_asset(pop_str_t asset) {
@@ -2001,11 +2250,22 @@ int popc_load_bundle(const char *island, const char *scene_name,
     );
     parse_scene_music_from_xml((const char *)xml_bytes, (size_t)xml_len);
 
-    /* Ensure player spawn is clamped cleanly inside scene bounds (bounds.bottom is baseGround). */
+    /* Apply door destination spawn (x, y, direction) when arriving via a door. */
     float left = g.scene.bounds.left;
     float right = g.scene.bounds.right;
     float top = g.scene.bounds.top;
     float bottom = g.scene.bounds.bottom;
+    if (g.has_pending_spawn) {
+        g.scene.player_spawn_x = clampf(g.pending_spawn_x, left + 24.0f, right - 24.0f);
+        g.scene.player_spawn_y = clampf(g.pending_spawn_y, top + 60.0f, bottom);
+        g.has_pending_spawn = false;
+    }
+    if (g.has_pending_spawn_dir) {
+        g.scene.player_facing_left = g.pending_spawn_facing_left;
+        g.has_pending_spawn_dir = false;
+    }
+
+    /* Ensure player spawn is clamped cleanly inside scene bounds (bounds.bottom is baseGround). */
     if (g.scene.player_spawn_x <= left + 1.0f || g.scene.player_spawn_x >= right - 1.0f) {
         g.scene.player_spawn_x = (left + right) * 0.5f;
     }
@@ -2683,7 +2943,8 @@ void popc_pointer(float canvas_x, float canvas_y, int event_type) {
 
         if (g.hovered_door >= 0 && g.doors[g.hovered_door].has_target) {
             const popc_door_view_t *D = &g.doors[g.hovered_door];
-            if (door_dist_to_player(D, g.eng.player.x, g.eng.player.y) <= 85.0f) {
+            if (is_aerial_map_door(D) ||
+                door_dist_to_player(D, g.eng.player.x, g.eng.player.y) <= 85.0f) {
                 activate_door(D);
             } else {
                 g.pending_interact_door = g.hovered_door;
@@ -3098,7 +3359,11 @@ void popc_frame(double raw_dt) {
         }
     } else if (g.pending_interact_door >= 0 && (size_t)g.pending_interact_door < g.door_count) {
         const popc_door_view_t *D = &g.doors[g.pending_interact_door];
-        if (door_dist_to_player(D, g.eng.player.x, g.eng.player.y) <= 85.0f && D->has_target) {
+        bool in_range = (door_dist_to_player(D, g.eng.player.x, g.eng.player.y) <= 85.0f) ||
+                        (D->is_map_exit &&
+                         g.eng.player.x >= D->left - 85.0f &&
+                         g.eng.player.x <= D->right + 85.0f);
+        if (in_range && D->has_target) {
             g.pending_interact_door = -1;
             g.click_move_active = false;
             activate_door(D);

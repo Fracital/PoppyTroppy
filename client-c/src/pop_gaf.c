@@ -376,6 +376,38 @@ static bool ascii_ends_with_ci(const char *s, const char *suffix) {
     return ascii_ieq(s + (slen - suflen), suffix);
 }
 
+static bool ascii_contains_ci(const char *s, const char *needle) {
+    if (!s || !needle || !needle[0]) return false;
+    size_t nlen = strlen(needle);
+    for (const char *p = s; *p; p++) {
+        size_t i = 0;
+        while (i < nlen && p[i]) {
+            char ca = (p[i] >= 'A' && p[i] <= 'Z') ? (char)(p[i] + ('a' - 'A')) : p[i];
+            char cb = (needle[i] >= 'A' && needle[i] <= 'Z') ? (char)(needle[i] + ('a' - 'A')) : needle[i];
+            if (ca != cb) break;
+            i++;
+        }
+        if (i == nlen) return true;
+    }
+    return false;
+}
+
+static bool is_trigger_named_part(const char *name) {
+    if (!name || !name[0]) return false;
+    /* blimpNPC is an NPC spawn marker, not a clickable blimp or door trigger. */
+    if (ascii_starts_with_ci(name, "blimpnpc")) return false;
+    if (ascii_starts_with_ci(name, "door") ||
+        ascii_starts_with_ci(name, "exit") ||
+        ascii_starts_with_ci(name, "blimp") ||
+        ascii_starts_with_ci(name, "balloon") ||
+        ascii_starts_with_ci(name, "portal") ||
+        ascii_contains_ci(name, "door") ||
+        ascii_ends_with_ci(name, "exit")) {
+        return true;
+    }
+    return false;
+}
+
 static bool should_skip_named_part(const char *name) {
     if (!name || !name[0]) return false;
 
@@ -649,50 +681,54 @@ static bool flatten_timeline(gaf_parse_ctx_t *ctx, const gaf_timeline_t *tl,
         float mty = pb * ch->tx + pd * ch->ty + pty;
 
         const char *part_name = find_named_part(tl, obj->object_id);
-        if (part_name && should_skip_named_part(part_name)) {
-            /* Record invisible door/exit clip bounds so runtime doors match real scene geometry. */
-            if (ascii_starts_with_ci(part_name, "door") ||
-                ascii_starts_with_ci(part_name, "exit")) {
-                PopGafTrigger tr;
-                memset(&tr, 0, sizeof(tr));
-                size_t nlen = strlen(part_name);
-                if (nlen >= sizeof(tr.name)) nlen = sizeof(tr.name) - 1;
-                memcpy(tr.name, part_name, nlen);
-                tr.name[nlen] = '\0';
+        if (part_name && is_trigger_named_part(part_name)) {
+            /*
+             * Record trigger bounds before visibility filtering so visible
+             * interactive clips (such as blimp and balloon) remain drawn while
+             * still exposing their real world AABB to runtime door matching.
+             */
+            PopGafTrigger tr;
+            memset(&tr, 0, sizeof(tr));
+            size_t nlen = strlen(part_name);
+            if (nlen >= sizeof(tr.name)) nlen = sizeof(tr.name) - 1;
+            memcpy(tr.name, part_name, nlen);
+            tr.name[nlen] = '\0';
 
-                bool have_box = false;
-                if (obj->type == 0) {
-                    int32_t eidx = find_element_index(ctx, tl, obj->atlas_id_ref);
-                    if (eidx >= 0) {
-                        const PopGafAtlasElement *el = &ctx->elements[eidx];
-                        float inv = (el->scale > 0.0001f) ? (1.0f / el->scale) : 1.0f;
-                        float lx0 = -el->pivot_x * inv;
-                        float ly0 = -el->pivot_y * inv;
-                        float lx1 = lx0 + (el->is_rotated ? el->h : el->w) * inv;
-                        float ly1 = ly0 + (el->is_rotated ? el->w : el->h) * inv;
-                        transform_rect_aabb(ma, mb, mc, md, mtx, mty,
-                                            lx0, ly0, lx1, ly1,
-                                            &tr.left, &tr.top, &tr.right, &tr.bottom);
-                        have_box = true;
-                    }
-                } else if (obj->type == 2) {
-                    const gaf_timeline_t *sub = find_timeline_by_id(ctx, obj->atlas_id_ref);
-                    if (sub && sub->rect_w > 0.0f && sub->rect_h > 0.0f) {
-                        transform_rect_aabb(ma, mb, mc, md, mtx, mty,
-                                            sub->rect_x, sub->rect_y,
-                                            sub->rect_x + sub->rect_w, sub->rect_y + sub->rect_h,
-                                            &tr.left, &tr.top, &tr.right, &tr.bottom);
-                        have_box = true;
-                    }
+            bool have_box = false;
+            if (obj->type == 0) {
+                int32_t eidx = find_element_index(ctx, tl, obj->atlas_id_ref);
+                if (eidx >= 0) {
+                    const PopGafAtlasElement *el = &ctx->elements[eidx];
+                    float inv = (el->scale > 0.0001f) ? (1.0f / el->scale) : 1.0f;
+                    float lx0 = -el->pivot_x * inv;
+                    float ly0 = -el->pivot_y * inv;
+                    float lx1 = lx0 + (el->is_rotated ? el->h : el->w) * inv;
+                    float ly1 = ly0 + (el->is_rotated ? el->w : el->h) * inv;
+                    transform_rect_aabb(ma, mb, mc, md, mtx, mty,
+                                        lx0, ly0, lx1, ly1,
+                                        &tr.left, &tr.top, &tr.right, &tr.bottom);
+                    have_box = true;
                 }
-                if (!have_box) {
-                    tr.left = mtx - 44.0f;
-                    tr.right = mtx + 44.0f;
-                    tr.top = mty - 120.0f;
-                    tr.bottom = mty;
+            } else if (obj->type == 2) {
+                const gaf_timeline_t *sub = find_timeline_by_id(ctx, obj->atlas_id_ref);
+                if (sub && sub->rect_w > 0.0f && sub->rect_h > 0.0f) {
+                    transform_rect_aabb(ma, mb, mc, md, mtx, mty,
+                                        sub->rect_x, sub->rect_y,
+                                        sub->rect_x + sub->rect_w, sub->rect_y + sub->rect_h,
+                                        &tr.left, &tr.top, &tr.right, &tr.bottom);
+                    have_box = true;
                 }
-                ok = push_trigger(ctx, &tr);
             }
+            if (!have_box) {
+                tr.left = mtx - 44.0f;
+                tr.right = mtx + 44.0f;
+                tr.top = mty - 120.0f;
+                tr.bottom = mty;
+            }
+            ok = push_trigger(ctx, &tr);
+            if (!ok) break;
+        }
+        if (part_name && should_skip_named_part(part_name)) {
             continue;
         }
 

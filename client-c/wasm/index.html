@@ -1334,6 +1334,38 @@
       right: 14px;
     }
 
+    .pop-map-home-btn {
+      position: absolute;
+      left: 14px;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 6;
+      height: 36px;
+      padding: 0 13px 0 10px;
+      border-radius: 999px;
+      border: 2.5px solid #FFFFFF;
+      background: linear-gradient(180deg, #FFE066 0%, #FAB005 55%, #E67700 100%);
+      box-shadow: 0 3px 8px rgba(10, 28, 52, 0.34);
+      color: #163B6B;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: transform 100ms ease, filter 100ms ease;
+    }
+
+    .pop-map-home-btn:hover {
+      transform: translateY(-50%) scale(1.05);
+      filter: brightness(1.06);
+    }
+
+    .pop-map-home-btn:active {
+      transform: translateY(-50%) scale(0.97);
+    }
+
     .pop-map-body {
       position: relative;
       background: linear-gradient(180deg, #EFE0BA 0%, #E8D5A8 52%, #DEC792 100%);
@@ -1386,6 +1418,7 @@
     }
 
     .pop-map-island-card {
+      position: relative;
       appearance: none;
       width: 168px;
       padding: 6px 6px 4px;
@@ -1404,6 +1437,35 @@
     .pop-map-island-card:hover {
       transform: translateY(-4px) scale(1.06);
       filter: drop-shadow(0 6px 10px rgba(42, 28, 10, 0.32));
+    }
+
+    .pop-map-island-card.is-current .pop-map-island-art-wrap {
+      border-radius: 16px;
+      background: radial-gradient(circle at 50% 50%, rgba(255, 249, 219, 0.85) 0%, rgba(28, 140, 248, 0.16) 100%);
+      box-shadow: 0 0 0 3px #1C8CF8, 0 0 0 6px #FFD43B, 0 6px 14px rgba(14, 75, 148, 0.36);
+    }
+
+    .pop-map-here-badge {
+      position: absolute;
+      top: -6px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 3;
+      padding: 2px 8px 2px 6px;
+      border-radius: 999px;
+      border: 2px solid #0E4B94;
+      background: linear-gradient(180deg, #FFF3BF 0%, #FFD43B 55%, #FAB005 100%);
+      box-shadow: 0 2px 6px rgba(14, 58, 117, 0.38);
+      color: #0E3A75;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      pointer-events: none;
     }
 
     .pop-map-island-art-wrap {
@@ -1603,6 +1665,60 @@
       color: #F59F00;
       letter-spacing: 1px;
       font-size: 15px;
+    }
+
+    .pop-map-info-progress {
+      display: inline-flex;
+      align-items: center;
+      align-self: flex-start;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1.5px solid #B9975B;
+      background: #F4E6C1;
+      color: #5C3D12;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 12px;
+      letter-spacing: 0.03em;
+    }
+
+    .pop-map-info-progress.is-started {
+      border-color: #1C8CF8;
+      background: #E7F5FF;
+      color: #0E4B94;
+    }
+
+    .pop-map-info-progress.is-current {
+      border-color: #0E4B94;
+      background: linear-gradient(180deg, #FFF3BF 0%, #FFE066 100%);
+      color: #0E3A75;
+    }
+
+    .pop-scene-toast {
+      position: absolute;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%) translateY(10px);
+      z-index: 36;
+      max-width: min(460px, 88%);
+      padding: 9px 18px;
+      border-radius: 999px;
+      border: 2.5px solid #FFD43B;
+      background: rgba(14, 42, 84, 0.94);
+      box-shadow: 0 8px 20px rgba(6, 20, 44, 0.48);
+      color: #FFFFFF;
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 13px;
+      font-weight: 700;
+      text-align: center;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 180ms ease, transform 180ms ease;
+    }
+
+    .pop-scene-toast.is-visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
     }
 
     .pop-map-info-desc {
@@ -2584,6 +2700,9 @@
         </div>
       </div>
 
+      <!-- Non-blocking scene status toast -->
+      <div id="popSceneToast" class="pop-scene-toast" role="status" aria-live="polite"></div>
+
       <!-- Real Comic Word Balloon Overlay (positioned by C every frame) -->
       <div id="popWordBalloon" aria-live="polite"></div>
 
@@ -2768,6 +2887,12 @@
                 <circle cx="722" cy="66" r="26" />
               </g>
             </svg>
+            <button id="popMapHomeBtn" class="pop-map-home-btn" type="button" title="Return to Home Island" aria-label="Return to Home Island" data-pop-clickable="1">
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                <path d="M12 3L3 11h3v9h5v-6h2v6h5v-9h3L12 3z" fill="#163B6B" />
+              </svg>
+              <span>HOME ISLAND</span>
+            </button>
             <h2 class="pop-map-title">Poptropica</h2>
             <button class="pop-close-x-btn pop-map-close-btn" type="button" title="Close Map" aria-label="Close Map" data-pop-event="13" data-pop-clickable="1">X</button>
           </div>
@@ -2818,6 +2943,7 @@
                     <span>DIFFICULTY:</span>
                     <span id="popMapInfoStars" class="pop-map-info-stars"></span>
                   </div>
+                  <div id="popMapInfoProgress" class="pop-map-info-progress"></div>
                   <p id="popMapInfoDesc" class="pop-map-info-desc"></p>
                 </div>
               </div>
@@ -3071,7 +3197,7 @@
     </svg>
   </div>
 
-  <script src="popc.js?v=20261211a"></script>
+  <script src="popc.js?v=20261216a"></script>
   <script>
     (function () {
       'use strict';
@@ -3902,21 +4028,90 @@
       });
 
       var mapPageIndex = 0;
+      var currentIslandId = 'hub';
+      var currentSceneId = 'homeHub';
+      var visitedIslands = new Set(['hub']);
+      var sceneToastEl = document.getElementById('popSceneToast');
+      var sceneToastTimer = 0;
+
+      function showSceneToast(message) {
+        if (!sceneToastEl || !message) return;
+        sceneToastEl.textContent = message;
+        sceneToastEl.classList.add('is-visible');
+        if (sceneToastTimer) clearTimeout(sceneToastTimer);
+        sceneToastTimer = setTimeout(function () {
+          sceneToastTimer = 0;
+          if (sceneToastEl) sceneToastEl.classList.remove('is-visible');
+        }, 3200);
+      }
+
       var mapModalEl = document.getElementById('popMapModal');
       var mapPageGrid = document.getElementById('popMapPageGrid');
       var mapDotsEl = document.getElementById('popMapDots');
       var mapStatusEl = document.getElementById('popMapStatus');
+      var mapHomeBtn = document.getElementById('popMapHomeBtn');
       var mapInfoOverlay = document.getElementById('popMapInfoOverlay');
       var mapInfoTitle = document.getElementById('popMapInfoTitle');
       var mapInfoSub = document.getElementById('popMapInfoSub');
       var mapInfoArt = document.getElementById('popMapInfoArt');
       var mapInfoStars = document.getElementById('popMapInfoStars');
+      var mapInfoProgress = document.getElementById('popMapInfoProgress');
       var mapInfoDesc = document.getElementById('popMapInfoDesc');
       var mapInfoPlayBtn = document.getElementById('popMapInfoPlayBtn');
       var mapInfoBackBtn = document.getElementById('popMapInfoBackBtn');
       var mapInfoCloseBtn = document.getElementById('popMapInfoCloseBtn');
       var selectedMapIsland = null;
       var mapIslandArtCache = new Map();
+
+      function findIslandMapPage(islandId) {
+        for (var pi = 0; pi < MAP_PAGES.length; pi++) {
+          var pg = MAP_PAGES[pi];
+          for (var j = 0; j < pg.length; j++) {
+            if (pg[j].id === islandId) return pi;
+          }
+        }
+        return 0;
+      }
+
+      function getIslandProgressInfo(islandId) {
+        var evs = (typeof lastQuestState !== 'undefined' && lastQuestState && Array.isArray(lastQuestState.events))
+          ? lastQuestState.events
+          : [];
+        var prefixLower = String(islandId || '').toLowerCase();
+        var evCount = 0;
+        for (var i = 0; i < evs.length; i++) {
+          var ev = String(evs[i] || '').toLowerCase();
+          if (!ev) continue;
+          if (prefixLower === 'hub') {
+            if (ev.indexOf('hub') === 0 || ev.indexOf('amelia') !== -1) evCount++;
+          } else if (ev.indexOf(prefixLower + '_') === 0 || ev.indexOf(prefixLower + ':') === 0 || ev.indexOf(prefixLower + '/') === 0) {
+            evCount++;
+          }
+        }
+        if (prefixLower === 'hub' && typeof lastQuestState !== 'undefined' && lastQuestState && lastQuestState.amelia_done && evCount === 0) {
+          evCount = 1;
+        }
+        var isHere = (currentIslandId === islandId);
+        var isVisited = visitedIslands.has(islandId) || isHere;
+        if (isHere) {
+          return {
+            cls: 'is-current',
+            label: evCount > 0
+              ? ('YOU ARE HERE (' + evCount + (evCount === 1 ? ' event' : ' events') + ')')
+              : 'YOU ARE HERE'
+          };
+        }
+        if (evCount > 0) {
+          return {
+            cls: 'is-started',
+            label: 'STARTED (' + evCount + (evCount === 1 ? ' event' : ' events') + ')'
+          };
+        }
+        if (isVisited) {
+          return { cls: 'is-started', label: 'VISITED' };
+        }
+        return { cls: '', label: 'NOT STARTED' };
+      }
 
       function closeMapInfoPopup() {
         selectedMapIsland = null;
@@ -3933,6 +4128,11 @@
           var s = '';
           for (var i = 0; i < 3; i++) s += (i < (isl.diff || 2)) ? '\u2605' : '\u2606';
           mapInfoStars.textContent = s;
+        }
+        if (mapInfoProgress) {
+          var prog = getIslandProgressInfo(isl.id);
+          mapInfoProgress.className = 'pop-map-info-progress' + (prog.cls ? (' ' + prog.cls) : '');
+          mapInfoProgress.textContent = prog.label;
         }
         if (mapInfoDesc) mapInfoDesc.textContent = isl.desc || '';
         if (mapInfoArt) {
@@ -4016,7 +4216,19 @@
             var imgAttrs = (cached && cached.url)
               ? (' src="' + cached.url + '" class="pop-map-island-art is-loaded"')
               : ' class="pop-map-island-art"';
-            return '<button type="button" class="pop-map-island-card" data-map-info="' + isl.id + '" data-pop-clickable="1">' +
+            var isHere = (isl.id === currentIslandId);
+            var cardCls = isHere ? 'pop-map-island-card is-current' : 'pop-map-island-card';
+            var hereBadge = isHere
+              ? ('<span class="pop-map-here-badge" aria-label="Current island">' +
+                '<svg viewBox="0 0 20 12" width="14" height="9" aria-hidden="true">' +
+                '<ellipse cx="11" cy="5.5" rx="7.5" ry="4.2" fill="#1C8CF8" stroke="#0E3A75" stroke-width="1.4" />' +
+                '<polygon points="3.5,5.5 0.5,2.5 0.5,8.5" fill="#0E4B94" />' +
+                '<rect x="8.5" y="9.2" width="4.5" height="2" rx="0.8" fill="#0E3A75" />' +
+                '</svg>' +
+                '<span>YOU ARE HERE</span></span>')
+              : '';
+            return '<button type="button" class="' + cardCls + '" data-map-info="' + isl.id + '" data-pop-clickable="1">' +
+              hereBadge +
               '<span class="pop-map-island-art-wrap"><img' + imgAttrs + ' data-map-island="' + isl.id + '" alt="' + isl.name + '" draggable="false" /></span>' +
               '<span class="pop-map-island-name">' + isl.name + '</span>' +
               '</button>';
@@ -4038,12 +4250,20 @@
       if (mapModalEl && typeof MutationObserver === 'function') {
         new MutationObserver(function () {
           if (isMapModalVisible()) {
-            loadMapPageArtwork(mapPageIndex);
+            renderMapPage(findIslandMapPage(currentIslandId));
           } else {
             closeMapInfoPopup();
           }
           updateCursorVisual();
         }).observe(mapModalEl, { attributes: true, attributeFilter: ['style'] });
+      }
+
+      if (mapHomeBtn) {
+        mapHomeBtn.addEventListener('click', function () {
+          if (!cTravelScene) return;
+          closeMapInfoPopup();
+          cTravelScene('hub', 'homeHub');
+        });
       }
 
       var mapPrevBtn = document.getElementById('popMapPrevBtn');
@@ -4382,33 +4602,122 @@
 
       window.popcPreloadSceneNpcParts = preloadSceneNpcParts;
 
+      var sceneLoadSeq = 0;
+
+      function decodeGafBytes(raw) {
+        if (!raw || raw.length <= 10) return Promise.resolve(null);
+        var isComp = (raw[0] === 0x43 && raw[1] === 0x41 && raw[2] === 0x47 && raw[3] === 0x00);
+        return isComp ? inflateBytes(raw.subarray(10), 'deflate') : Promise.resolve(raw.subarray(10));
+      }
+
+      function uploadGafSlot(slotName, payload) {
+        if (!payload || !mod || !cLoadGafLayer) return;
+        if (!Object.prototype.hasOwnProperty.call(LAYER_SLOTS, slotName)) return;
+        var gPtr = mod._malloc(payload.length);
+        mod.HEAPU8.set(payload, gPtr);
+        cLoadGafLayer(LAYER_SLOTS[slotName], gPtr, payload.length);
+        mod._free(gPtr);
+      }
+
+      function extractSceneLayerAssets(xmlText) {
+        if (!xmlText) return [];
+        var stripped = xmlText.replace(/<!--[\s\S]*?-->/g, '');
+        var result = [];
+        var seenGaf = new Set();
+        var layersRe = /<layers\b[^>]*>([\s\S]*?)<\/layers>/gi;
+        var layersMatch;
+        while ((layersMatch = layersRe.exec(stripped)) !== null) {
+          var block = layersMatch[1];
+          var layerRe = /<layer\b([^>]*)>([\s\S]*?)<\/layer>/gi;
+          var layerMatch;
+          while ((layerMatch = layerRe.exec(block)) !== null) {
+            var attrs = layerMatch[1] || '';
+            /* Skip event-conditional override layers so base layers load cleanly */
+            if (/\bevent\s*=/i.test(attrs)) continue;
+            var assetMatch = /<asset\b[^>]*>([^<]+)<\/asset>/i.exec(layerMatch[2]);
+            if (!assetMatch) continue;
+            var assetRaw = assetMatch[1].trim();
+            if (!assetRaw) continue;
+            var assetBase = assetRaw.slice(assetRaw.lastIndexOf('/') + 1);
+            var zipName = assetBase.replace(/\.swf$/i, '.zip');
+            if (!/\.zip$/i.test(zipName)) continue;
+            var gafName = zipName.replace(/\.zip$/i, '.gaf');
+            if (gafName !== 'bitmap_hits.gaf' && !Object.prototype.hasOwnProperty.call(LAYER_SLOTS, gafName)) continue;
+            if (seenGaf.has(gafName)) continue;
+            seenGaf.add(gafName);
+            result.push({ zipName: zipName, gafName: gafName });
+          }
+        }
+        return result;
+      }
+
+      var NESTED_HUB_SCENES = {
+        baronDeck: 'sidequests/baron_event/baronDeck',
+        baronStore: 'sidequests/baron_event/baronStore',
+        baronHouse: 'sidequests/baron_event/baronHouse',
+        baronCave: 'sidequests/baron_event/baronCave',
+        baronCaveEntrance: 'sidequests/baron_event/baronCaveEntrance',
+        baronBash: 'sidequests/baron_event/baronBash',
+        winterEventTown: 'sidequests/winter_event/winterEventTown',
+        winterEventAdGround: 'sidequests/winter_event/winterEventAdGround',
+        winterEventPass: 'sidequests/winter_event/winterEventPass',
+        winterEventShack: 'sidequests/winter_event/winterEventShack'
+      };
+
+      function resolveScenePath(island, sceneName) {
+        if (island === 'hub' && Object.prototype.hasOwnProperty.call(NESTED_HUB_SCENES, sceneName)) {
+          return 'hub/' + NESTED_HUB_SCENES[sceneName];
+        }
+        return encodeURIComponent(island) + '/' + encodeURIComponent(sceneName);
+      }
+
       window.popcRequestScene = async function (island, sceneName) {
         if (!mod || !cLoadBundle) return;
+        var mySeq = ++sceneLoadSeq;
         isSceneLoading = true;
         updateCursorVisual();
         advanceTransitionSplash();
         var loadStart = Date.now();
-        var xmlUrl = cfg.assetBase + 'resources/data/scenes/' + encodeURIComponent(island) + '/' + encodeURIComponent(sceneName) + '.bundle.xml';
-        var zipUrl = cfg.assetBase + 'resources/assets/scenes/' + encodeURIComponent(island) + '/' + encodeURIComponent(sceneName) + '/bundle.zip';
+        var scenePath = resolveScenePath(island, sceneName);
+        var sceneAssetBase = cfg.assetBase + 'resources/assets/scenes/' + scenePath + '/';
+        var xmlUrl = cfg.assetBase + 'resources/data/scenes/' + scenePath + '.bundle.xml';
+        var zipUrl = sceneAssetBase + 'bundle.zip';
 
         try {
           var xmlRes = await fetch(xmlUrl);
-          if (!xmlRes.ok) throw new Error('XML HTTP ' + xmlRes.status);
+          if (mySeq !== sceneLoadSeq) return;
+          if (!xmlRes.ok) {
+            var missingErr = new Error('XML HTTP ' + xmlRes.status);
+            missingErr.isMissingScene = (xmlRes.status === 404);
+            throw missingErr;
+          }
           var xmlBytes = new Uint8Array(await xmlRes.arrayBuffer());
+          if (mySeq !== sceneLoadSeq) return;
           var xmlPtr = mod._malloc(xmlBytes.length);
           mod.HEAPU8.set(xmlBytes, xmlPtr);
           var ok = cLoadBundle(island, sceneName, xmlPtr, xmlBytes.length);
           mod._free(xmlPtr);
           if (!ok) throw new Error('XML parse failed');
 
+          currentIslandId = island;
+          currentSceneId = sceneName;
+          visitedIslands.add(island);
+
           var xmlText = new TextDecoder('utf-8').decode(xmlBytes);
           var npcPartsPromise = preloadSceneNpcParts(xmlText);
 
           window.__popcAtlas = null;
           var hitPayload = null;
+          var hitAtlas = null;
+          var fallbackAtlas = null;
+          var fallbackAtlasPrio = -1;
+          var loadedGafs = new Set();
+
           var zipRes = await fetch(zipUrl);
+          if (mySeq !== sceneLoadSeq) return;
           if (zipRes.ok) {
             var entries = await unzipBundle(await zipRes.arrayBuffer());
+            if (mySeq !== sceneLoadSeq) return;
             var keys = Object.keys(entries);
             for (var i = 0; i < keys.length; i++) {
               var k = keys[i];
@@ -4422,29 +4731,85 @@
               var baseName2 = k2.slice(k2.lastIndexOf('/') + 1);
               var raw = entries[k2];
               if (baseName2 === 'bitmap_hits.gaf' && raw.length > 10) {
-                var isCompH = (raw[0] === 0x43 && raw[1] === 0x41 && raw[2] === 0x47 && raw[3] === 0x00);
-                hitPayload = isCompH ? await inflateBytes(raw.subarray(10), 'deflate') : raw.subarray(10);
+                hitPayload = await decodeGafBytes(raw);
+                if (hitPayload) loadedGafs.add('bitmap_hits.gaf');
               } else if (Object.prototype.hasOwnProperty.call(LAYER_SLOTS, baseName2) && raw.length > 10) {
-                var isComp = (raw[0] === 0x43 && raw[1] === 0x41 && raw[2] === 0x47 && raw[3] === 0x00);
-                var payload = isComp ? await inflateBytes(raw.subarray(10), 'deflate') : raw.subarray(10);
-                var gPtr = mod._malloc(payload.length);
-                mod.HEAPU8.set(payload, gPtr);
-                cLoadGafLayer(LAYER_SLOTS[baseName2], gPtr, payload.length);
-                mod._free(gPtr);
+                var payload = await decodeGafBytes(raw);
+                if (payload) {
+                  uploadGafSlot(baseName2, payload);
+                  loadedGafs.add(baseName2);
+                }
               }
             }
-            if (hitPayload && window.__popcAtlas) {
-              buildCollisionGridFromHitGaf(hitPayload);
-            }
           }
+
+          /* Fetch standalone layer zips declared in <layers> that were not inside bundle.zip */
+          var declaredLayers = extractSceneLayerAssets(xmlText);
+          var extraLayers = declaredLayers.filter(function (item) {
+            return !loadedGafs.has(item.gafName);
+          });
+          if (extraLayers.length > 0) {
+            await Promise.allSettled(extraLayers.map(async function (item) {
+              var layerRes = await fetch(sceneAssetBase + encodeURIComponent(item.zipName));
+              if (!layerRes.ok || mySeq !== sceneLoadSeq) return;
+              var subEntries = await unzipBundle(await layerRes.arrayBuffer());
+              if (mySeq !== sceneLoadSeq) return;
+              var subKeys = Object.keys(subEntries);
+              var gafBytes = null;
+              var pngBytes = null;
+              for (var si = 0; si < subKeys.length; si++) {
+                var sk = subKeys[si];
+                var sBase = sk.slice(sk.lastIndexOf('/') + 1);
+                if (sBase === item.gafName || (!gafBytes && sBase.endsWith('.gaf'))) {
+                  gafBytes = subEntries[sk];
+                } else if (!pngBytes && sBase.endsWith('.png')) {
+                  pngBytes = subEntries[sk];
+                }
+              }
+              if (gafBytes && gafBytes.length > 10) {
+                var subPayload = await decodeGafBytes(gafBytes);
+                if (mySeq !== sceneLoadSeq || !subPayload) return;
+                if (item.gafName === 'bitmap_hits.gaf') {
+                  hitPayload = subPayload;
+                  loadedGafs.add('bitmap_hits.gaf');
+                  if (pngBytes) hitAtlas = await decodePng(pngBytes);
+                } else {
+                  uploadGafSlot(item.gafName, subPayload);
+                  loadedGafs.add(item.gafName);
+                  if (!window.__popcAtlas && pngBytes) {
+                    var prio = (item.gafName === 'interactive.gaf') ? 3
+                      : (item.gafName === 'background.gaf' ? 2 : 1);
+                    if (prio > fallbackAtlasPrio) {
+                      fallbackAtlas = await decodePng(pngBytes);
+                      fallbackAtlasPrio = prio;
+                    }
+                  }
+                }
+              }
+            }));
+          }
+
+          if (mySeq !== sceneLoadSeq) return;
+          if (!window.__popcAtlas && fallbackAtlas) {
+            window.__popcAtlas = fallbackAtlas;
+          }
+          if (hitPayload && (hitAtlas || window.__popcAtlas)) {
+            var prevAtlas = window.__popcAtlas;
+            if (hitAtlas) window.__popcAtlas = hitAtlas;
+            buildCollisionGridFromHitGaf(hitPayload);
+            window.__popcAtlas = prevAtlas;
+          }
+
           await Promise.race([
             npcPartsPromise,
             new Promise(function (resolve) { setTimeout(resolve, 2500); })
           ]);
+          if (mySeq !== sceneLoadSeq) return;
           var elapsed = Date.now() - loadStart;
           if (elapsed < 1200) {
             await new Promise(function (resolve) { setTimeout(resolve, 1200 - elapsed); });
           }
+          if (mySeq !== sceneLoadSeq) return;
           sceneMusicRequested = false;
           isSceneLoading = false;
           cSceneReady();
@@ -4455,10 +4820,16 @@
           }
           canvas.focus();
         } catch (err) {
+          if (mySeq !== sceneLoadSeq) return;
           console.error('[popc] scene load error:', err);
           isSceneLoading = false;
-          cSceneReady();
+          if (cSceneReady) cSceneReady();
+          if (loadingOverlayEl) loadingOverlayEl.style.display = 'none';
           updateCursorVisual();
+          showSceneToast(err && err.isMissingScene
+            ? ('Room unavailable: ' + island + '/' + sceneName + ' is not archived.')
+            : ('Could not load ' + island + '/' + sceneName + '.'));
+          canvas.focus();
         }
       };
 
@@ -4516,7 +4887,19 @@
 
       window.popcSyncQuests = function (jsonStr) {
         try { lastQuestState = JSON.parse(jsonStr); } catch (_) {}
+        if (lastQuestState && lastQuestState.island) {
+          currentIslandId = lastQuestState.island;
+          currentSceneId = lastQuestState.scene || currentSceneId;
+          visitedIslands.add(lastQuestState.island);
+        }
         renderQuestsAndBackpack();
+        if (isMapModalVisible()) {
+          if (selectedMapIsland && mapInfoProgress) {
+            var prog = getIslandProgressInfo(selectedMapIsland.id);
+            mapInfoProgress.className = 'pop-map-info-progress' + (prog.cls ? (' ' + prog.cls) : '');
+            mapInfoProgress.textContent = prog.label;
+          }
+        }
       };
 
       /* =====================================================================
@@ -5722,7 +6105,7 @@
         window.requestAnimationFrame(rafLoop);
       }
 
-      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261211a'; } })]).then(function (results) {
+      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261216a'; } })]).then(function (results) {
         mod = results[1];
         cInit = mod.cwrap('popc_init', 'number', ['number', 'number']);
         cResize = mod.cwrap('popc_resize', null, ['number', 'number']);

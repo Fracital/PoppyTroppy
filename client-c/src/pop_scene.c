@@ -469,5 +469,6 @@ bool pop_scene_load_bundle(pop_arena_t *arena, const char *path, pop_scene_t *ou
         }
     }
 
-    return out_scene->layer_count > 0 || out_scene->bounds.right > out_scene->bounds.left;
+    return out_scene->layer_count > 0 || out_scene->bounds.right > out_scene->bounds.left ||
+           out_scene->asset_count > 0 || out_scene->scene_type.len > 0;
 }
