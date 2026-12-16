@@ -65,6 +65,10 @@ typedef struct {
     size_t placement_count;
     size_t placement_cap;
 
+    PopGafTrigger *triggers;
+    size_t trigger_count;
+    size_t trigger_cap;
+
     uint8_t fps;
     uint16_t stage_w;
     uint16_t stage_h;
@@ -196,6 +200,48 @@ static bool push_placement(gaf_parse_ctx_t *ctx, const PopGafPlacement *pl) {
     }
     ctx->placements[ctx->placement_count++] = *pl;
     return true;
+}
+
+static bool push_trigger(gaf_parse_ctx_t *ctx, const PopGafTrigger *tr) {
+    if (ctx->trigger_count == ctx->trigger_cap) {
+        size_t ncap = ctx->trigger_cap ? ctx->trigger_cap * 2 : 8;
+        PopGafTrigger *nbuf = realloc(ctx->triggers, ncap * sizeof(*nbuf));
+        if (!nbuf) return false;
+        ctx->triggers = nbuf;
+        ctx->trigger_cap = ncap;
+    }
+    ctx->triggers[ctx->trigger_count++] = *tr;
+    return true;
+}
+
+static void transform_rect_aabb(float a, float b, float c, float d, float tx, float ty,
+                                float lx0, float ly0, float lx1, float ly1,
+                                float *out_left, float *out_top,
+                                float *out_right, float *out_bottom) {
+    float xs[4] = {
+        a * lx0 + c * ly0 + tx,
+        a * lx1 + c * ly0 + tx,
+        a * lx0 + c * ly1 + tx,
+        a * lx1 + c * ly1 + tx
+    };
+    float ys[4] = {
+        b * lx0 + d * ly0 + ty,
+        b * lx1 + d * ly0 + ty,
+        b * lx0 + d * ly1 + ty,
+        b * lx1 + d * ly1 + ty
+    };
+    float min_x = xs[0], max_x = xs[0];
+    float min_y = ys[0], max_y = ys[0];
+    for (int i = 1; i < 4; i++) {
+        if (xs[i] < min_x) min_x = xs[i];
+        if (xs[i] > max_x) max_x = xs[i];
+        if (ys[i] < min_y) min_y = ys[i];
+        if (ys[i] > max_y) max_y = ys[i];
+    }
+    *out_left = min_x;
+    *out_top = min_y;
+    *out_right = max_x;
+    *out_bottom = max_y;
 }
 
 static bool parse_tag_atlas(gaf_reader_t *tr, int16_t tag_id,
@@ -594,11 +640,6 @@ static bool flatten_timeline(gaf_parse_ctx_t *ctx, const gaf_timeline_t *tl,
         }
         if (!obj) continue;
 
-        const char *part_name = find_named_part(tl, obj->object_id);
-        if (part_name && should_skip_named_part(part_name)) {
-            continue;
-        }
-
         /* Concatenate parent * child 2D affine matrices (OpenFL/Canvas2D convention). */
         float ma  = pa * ch->a  + pc * ch->b;
         float mb  = pb * ch->a  + pd * ch->b;
@@ -606,6 +647,54 @@ static bool flatten_timeline(gaf_parse_ctx_t *ctx, const gaf_timeline_t *tl,
         float md  = pb * ch->c  + pd * ch->d;
         float mtx = pa * ch->tx + pc * ch->ty + ptx;
         float mty = pb * ch->tx + pd * ch->ty + pty;
+
+        const char *part_name = find_named_part(tl, obj->object_id);
+        if (part_name && should_skip_named_part(part_name)) {
+            /* Record invisible door/exit clip bounds so runtime doors match real scene geometry. */
+            if (ascii_starts_with_ci(part_name, "door") ||
+                ascii_starts_with_ci(part_name, "exit")) {
+                PopGafTrigger tr;
+                memset(&tr, 0, sizeof(tr));
+                size_t nlen = strlen(part_name);
+                if (nlen >= sizeof(tr.name)) nlen = sizeof(tr.name) - 1;
+                memcpy(tr.name, part_name, nlen);
+                tr.name[nlen] = '\0';
+
+                bool have_box = false;
+                if (obj->type == 0) {
+                    int32_t eidx = find_element_index(ctx, tl, obj->atlas_id_ref);
+                    if (eidx >= 0) {
+                        const PopGafAtlasElement *el = &ctx->elements[eidx];
+                        float inv = (el->scale > 0.0001f) ? (1.0f / el->scale) : 1.0f;
+                        float lx0 = -el->pivot_x * inv;
+                        float ly0 = -el->pivot_y * inv;
+                        float lx1 = lx0 + (el->is_rotated ? el->h : el->w) * inv;
+                        float ly1 = ly0 + (el->is_rotated ? el->w : el->h) * inv;
+                        transform_rect_aabb(ma, mb, mc, md, mtx, mty,
+                                            lx0, ly0, lx1, ly1,
+                                            &tr.left, &tr.top, &tr.right, &tr.bottom);
+                        have_box = true;
+                    }
+                } else if (obj->type == 2) {
+                    const gaf_timeline_t *sub = find_timeline_by_id(ctx, obj->atlas_id_ref);
+                    if (sub && sub->rect_w > 0.0f && sub->rect_h > 0.0f) {
+                        transform_rect_aabb(ma, mb, mc, md, mtx, mty,
+                                            sub->rect_x, sub->rect_y,
+                                            sub->rect_x + sub->rect_w, sub->rect_y + sub->rect_h,
+                                            &tr.left, &tr.top, &tr.right, &tr.bottom);
+                        have_box = true;
+                    }
+                }
+                if (!have_box) {
+                    tr.left = mtx - 44.0f;
+                    tr.right = mtx + 44.0f;
+                    tr.top = mty - 120.0f;
+                    tr.bottom = mty;
+                }
+                ok = push_trigger(ctx, &tr);
+            }
+            continue;
+        }
 
         if (obj->type == 0) {
             int32_t eidx = find_element_index(ctx, tl, obj->atlas_id_ref);
@@ -646,6 +735,7 @@ static void ctx_free(gaf_parse_ctx_t *ctx) {
     free(ctx->timelines);
     free(ctx->elements);
     free(ctx->placements);
+    free(ctx->triggers);
 }
 
 bool pop_gaf_parse(pop_arena_t *arena, const uint8_t *payload, size_t payload_len,
@@ -754,6 +844,17 @@ bool pop_gaf_parse(pop_arena_t *arena, const uint8_t *payload, size_t payload_le
         }
         memcpy(out_scene->placements, ctx.placements, ctx.placement_count * sizeof(PopGafPlacement));
         out_scene->placement_count = ctx.placement_count;
+    }
+
+    if (ctx.trigger_count > 0) {
+        out_scene->triggers = pop_arena_alloc(
+            arena, ctx.trigger_count * sizeof(PopGafTrigger), _Alignof(PopGafTrigger));
+        if (!out_scene->triggers) {
+            ctx_free(&ctx);
+            return false;
+        }
+        memcpy(out_scene->triggers, ctx.triggers, ctx.trigger_count * sizeof(PopGafTrigger));
+        out_scene->trigger_count = ctx.trigger_count;
     }
 
     ctx_free(&ctx);

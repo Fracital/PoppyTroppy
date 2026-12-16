@@ -71,12 +71,15 @@ enum {
     POPC_LAYER_FOREGROUND   = 6
 };
 
-/* Collision grid cell values (from bitmap_hits.gaf). */
+/* Collision grid cell values (from bitmap_hits.gaf + hits.xml). */
 enum {
     POPC_HIT_EMPTY    = 0,
     POPC_HIT_PLATFORM = 1,
     POPC_HIT_CLIMB    = 2,
-    POPC_HIT_WALL     = 3
+    POPC_HIT_WALL     = 3,
+    POPC_HIT_BOUNCE   = 4,
+    POPC_HIT_CEILING  = 5,
+    POPC_HIT_WATER    = 6
 };
 
 typedef struct {
@@ -88,12 +91,18 @@ typedef struct {
 typedef struct {
     float x;
     float y;
+    float left;
+    float top;
+    float right;
+    float bottom;
     char id[48];
     char label[48];
     char target_island[48];
     char target_scene[48];
     char target_raw[96];
     bool has_target;
+    bool has_bounds;
+    bool is_map_exit;
 } popc_door_view_t;
 
 typedef struct {
@@ -165,6 +174,10 @@ typedef struct {
     int hit_h;
     float hit_scale;
     float scene_floor_y;
+    float scene_bounce_vy;
+    bool climbing;
+    bool in_water;
+    float climb_time;
 
     PopGafScene gaf_layers[POPC_MAX_GAF_LAYERS];
     bool gaf_loaded[POPC_MAX_GAF_LAYERS];
@@ -457,26 +470,94 @@ EM_JS(void, js_draw_door_label, (float sx, float sy, const char *label_ptr), {
     if (!ctx) return;
     var label = UTF8ToString(label_ptr);
     if (!label) return;
+    var cw = ctx.canvas ? ctx.canvas.width : 960;
+    var ch = ctx.canvas ? ctx.canvas.height : 540;
 
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.font = '700 13px "CreativeBlock BB", "BillyBold", sans-serif';
-    var tw = ctx.measureText(label).width + 22;
-    var bx = sx - tw * 0.5;
-    var by = sy - 118;
+    var tw = Math.max(66, ctx.measureText(label).width + 24);
+    var th = 28;
+    var cx = sx;
+    if (cx - tw * 0.5 < 10) cx = 10 + tw * 0.5;
+    if (cx + tw * 0.5 > cw - 10) cx = cw - 10 - tw * 0.5;
+    var bx = cx - tw * 0.5;
+    var by = sy - 16;
+    if (by < 14) by = 14;
+    if (by + th > ch - 14) by = ch - 14 - th;
 
+    ctx.shadowColor = 'rgba(8, 30, 68, 0.32)';
+    ctx.shadowBlur = 6;
+    ctx.shadowOffsetY = 2;
     ctx.fillStyle = '#ffffff';
     ctx.strokeStyle = '#1b75e8';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.roundRect(bx, by, tw, 28, 12);
+    ctx.roundRect(bx, by, tw, th, 13);
     ctx.fill();
+    ctx.shadowColor = 'transparent';
     ctx.stroke();
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#0f4a9c';
-    ctx.fillText(label, sx, by + 14);
+    ctx.fillText(label, cx, by + th * 0.5 + 0.5);
+    ctx.restore();
+});
+
+EM_JS(void, js_draw_quest_marker, (float sx, float sy, float bob_y), {
+    if (typeof window === 'undefined') return;
+    var ctx = window.__popcCtx;
+    if (!ctx) return;
+
+    var cx = sx;
+    var cy = sy + bob_y;
+    var r = 15.5;
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+    /* Soft drop shadow under badge. */
+    ctx.fillStyle = 'rgba(15, 24, 42, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + r + 3.5, 10, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    /* Outer white halo and warm amber outline. */
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 2.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = '#8a4b00';
+    ctx.stroke();
+
+    /* Glossy golden Poptropica quest disc. */
+    var grad = ctx.createLinearGradient(cx, cy - r, cx, cy + r);
+    grad.addColorStop(0, '#fff394');
+    grad.addColorStop(0.45, '#ffd426');
+    grad.addColorStop(1, '#f59e0b');
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 0.5, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    /* Top specular highlight. */
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - r * 0.42, r * 0.56, r * 0.28, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
+    ctx.fill();
+
+    /* Bold exclamation mark glyph. */
+    ctx.font = '900 22px "CreativeBlock BB", "BillyBold", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = '#6b3600';
+    ctx.strokeText('!', cx, cy + 1.5);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('!', cx, cy + 1.5);
+
     ctx.restore();
 });
 
@@ -695,22 +776,39 @@ static uint8_t hit_mask_sample(float wx, float wy) {
     return g.hit_mask[(size_t)gy * (size_t)g.hit_w + (size_t)gx];
 }
 
-static bool find_platform_below(float wx, float start_y, float max_y, float *out_y) {
+static bool is_standable_kind(uint8_t k) {
+    return k == POPC_HIT_PLATFORM || k == POPC_HIT_BOUNCE;
+}
+
+static bool is_on_climb_surface(float wx, float wy) {
+    return hit_mask_sample(wx, wy - 30.0f) == POPC_HIT_CLIMB ||
+           hit_mask_sample(wx, wy - 52.0f) == POPC_HIT_CLIMB ||
+           hit_mask_sample(wx, wy - 10.0f) == POPC_HIT_CLIMB;
+}
+
+static bool find_surface_below(float wx, float start_y, float max_y,
+                               float *out_y, uint8_t *out_kind) {
     if (!g.hit_mask || g.hit_w <= 0 || g.hit_h <= 0) {
         return false;
     }
     float step = 1.0f / (g.hit_scale > 0.01f ? g.hit_scale : 0.25f);
     if (step < 2.0f) step = 2.0f;
-    bool prev_solid = (hit_mask_sample(wx, start_y - step) == POPC_HIT_PLATFORM);
+    bool prev_solid = is_standable_kind(hit_mask_sample(wx, start_y - step));
     for (float y = start_y; y <= max_y; y += step) {
-        bool cur_solid = (hit_mask_sample(wx, y) == POPC_HIT_PLATFORM);
+        uint8_t cur = hit_mask_sample(wx, y);
+        bool cur_solid = is_standable_kind(cur);
         if (cur_solid && !prev_solid) {
             *out_y = y;
+            if (out_kind) *out_kind = cur;
             return true;
         }
         prev_solid = cur_solid;
     }
     return false;
+}
+
+static bool find_platform_below(float wx, float start_y, float max_y, float *out_y) {
+    return find_surface_below(wx, start_y, max_y, out_y, NULL);
 }
 
 static void clamp_camera_to_scene(pop_camera_t *cam) {
@@ -745,6 +843,16 @@ static void snap_camera_to_player(void) {
     cam->prev_y = cam->y;
 }
 
+static void trigger_bounce_pad(pop_body_t *pl, float surface_y) {
+    pl->y = surface_y;
+    pl->vy = (g.scene_bounce_vy < -400.0f) ? g.scene_bounce_vy : -1000.0f;
+    pl->grounded = false;
+    g.climbing = false;
+    g.spin_active = true;
+    g.spin_angle = 0.0f;
+    js_play_sfx("effects/ls_bounce_01.mp3");
+}
+
 static void resolve_player_hit_mask(float prev_x, float prev_y) {
     pop_body_t *pl = &g.eng.player;
     float left = g.scene.bounds.left + 20.0f;
@@ -755,46 +863,70 @@ static void resolve_player_hit_mask(float prev_x, float prev_y) {
     }
 
     if (g.hit_mask && g.hit_w > 0 && g.hit_h > 0) {
-        /* Wall collision at torso height. */
-        if (hit_mask_sample(pl->x, pl->y - 34.0f) == POPC_HIT_WALL) {
+        /* Solid wall horizontal collision at torso and chest height. */
+        float probe_dx = (pl->x >= prev_x) ? 12.0f : -12.0f;
+        if (hit_mask_sample(pl->x + probe_dx, pl->y - 24.0f) == POPC_HIT_WALL ||
+            hit_mask_sample(pl->x + probe_dx, pl->y - 52.0f) == POPC_HIT_WALL ||
+            hit_mask_sample(pl->x, pl->y - 34.0f) == POPC_HIT_WALL) {
             pl->x = prev_x;
             pl->vx = 0.0f;
         }
 
-        /* Climbable surface check (ropes / ladders). */
-        if (hit_mask_sample(pl->x, pl->y - 30.0f) == POPC_HIT_CLIMB) {
-            if (g.key_up) {
-                pl->vy = -210.0f;
-                pl->y = prev_y - 3.5f;
-                pl->grounded = true;
-            } else if (g.key_down) {
-                pl->vy = 210.0f;
-                pl->y = prev_y + 3.5f;
-                pl->grounded = true;
+        /* Head-bonk ceiling and wall underside check while rising. */
+        if (pl->vy < 0.0f) {
+            uint8_t head_hit = hit_mask_sample(pl->x, pl->y - 74.0f);
+            uint8_t upper_hit = hit_mask_sample(pl->x, pl->y - 62.0f);
+            if (head_hit == POPC_HIT_CEILING || head_hit == POPC_HIT_WALL ||
+                upper_hit == POPC_HIT_CEILING) {
+                pl->y = prev_y;
+                pl->vy = 40.0f;
             }
         }
 
-        /* One-way platform landing when descending or walking across slopes. */
-        if (pl->vy >= 0.0f) {
+        /* Water overlap check for buoyancy, swim drag, and splash SFX. */
+        bool now_water = (hit_mask_sample(pl->x, pl->y - 24.0f) == POPC_HIT_WATER ||
+                          hit_mask_sample(pl->x, pl->y - 6.0f) == POPC_HIT_WATER);
+        if (now_water && !g.in_water) {
+            js_play_sfx("effects/ls_water_splash_02.mp3");
+        }
+        g.in_water = now_water;
+
+        /* Release climb state if player moved off the rope/ladder hit region. */
+        if (g.climbing && !is_on_climb_surface(pl->x, pl->y)) {
+            g.climbing = false;
+        }
+
+        /* One-way platform and bounce pad landing when descending or walking across slopes. */
+        if (!g.climbing && pl->vy >= 0.0f) {
             float scan_top = prev_y - 12.0f;
             float scan_bot = pl->y + 6.0f;
             float land_y = 0.0f;
-            if (find_platform_below(pl->x, scan_top, scan_bot, &land_y)) {
-                pl->y = land_y;
-                pl->vy = 0.0f;
-                pl->grounded = true;
-            } else if (hit_mask_sample(pl->x, pl->y) == POPC_HIT_PLATFORM &&
-                       hit_mask_sample(pl->x, pl->y - 16.0f) != POPC_HIT_PLATFORM) {
-                /* Walking along a solid platform top: step smoothly up small slopes. */
-                float sy = pl->y;
-                while (sy > prev_y - 16.0f && hit_mask_sample(pl->x, sy - 2.0f) == POPC_HIT_PLATFORM) {
-                    sy -= 2.0f;
+            uint8_t land_kind = POPC_HIT_EMPTY;
+            if (find_surface_below(pl->x, scan_top, scan_bot, &land_y, &land_kind)) {
+                if (land_kind == POPC_HIT_BOUNCE) {
+                    trigger_bounce_pad(pl, land_y);
+                } else {
+                    pl->y = land_y;
+                    pl->vy = 0.0f;
+                    pl->grounded = true;
                 }
-                pl->y = sy;
-                pl->vy = 0.0f;
-                pl->grounded = true;
             } else {
-                pl->grounded = false;
+                uint8_t foot_hit = hit_mask_sample(pl->x, pl->y);
+                uint8_t shin_hit = hit_mask_sample(pl->x, pl->y - 16.0f);
+                if (foot_hit == POPC_HIT_BOUNCE && shin_hit != POPC_HIT_BOUNCE) {
+                    trigger_bounce_pad(pl, pl->y);
+                } else if (foot_hit == POPC_HIT_PLATFORM && shin_hit != POPC_HIT_PLATFORM) {
+                    /* Walking along a solid platform top: step smoothly up small slopes. */
+                    float sy = pl->y;
+                    while (sy > prev_y - 16.0f && hit_mask_sample(pl->x, sy - 2.0f) == POPC_HIT_PLATFORM) {
+                        sy -= 2.0f;
+                    }
+                    pl->y = sy;
+                    pl->vy = 0.0f;
+                    pl->grounded = true;
+                } else {
+                    pl->grounded = false;
+                }
             }
         }
     }
@@ -943,6 +1075,37 @@ static bool is_npc_visible(const pop_npc_t *N) {
     char ev[64];
     copy_pop_str(N->event, ev, sizeof(ev));
     return has_event(ev);
+}
+
+static bool is_npc_quest_marker_active(const pop_npc_t *N) {
+    if (!N || N->quest_marker.len == 0) return false;
+    char buf[160];
+    copy_pop_str(N->quest_marker, buf, sizeof(buf));
+
+    char *show_ev = buf;
+    char *hide_ev = NULL;
+    char *c1 = strchr(buf, ',');
+    if (c1) {
+        *c1 = '\0';
+        hide_ev = c1 + 1;
+        char *c2 = strchr(hide_ev, ',');
+        if (c2) *c2 = '\0';
+    }
+
+    while (*show_ev == ' ' || *show_ev == '\t') show_ev++;
+    bool show_ok = (show_ev[0] == '\0' ||
+                    strcmp(show_ev, "start") == 0 ||
+                    strcmp(show_ev, "started") == 0 ||
+                    has_event(show_ev));
+    if (!show_ok) return false;
+
+    if (hide_ev) {
+        while (*hide_ev == ' ' || *hide_ev == '\t') hide_ev++;
+        if (hide_ev[0] != '\0' && strcmp(hide_ev, "none") != 0 && has_event(hide_ev)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static void sync_quests_ui(void) {
@@ -1363,6 +1526,27 @@ static void push_word_balloon_to_dom(float cam_x, float cam_y) {
     js_update_word_balloon(1, sx, sy, g.dialog.text, is_player ? 1 : 0, cjson);
 }
 
+static bool ascii_ieq_cstr(const char *a, const char *b) {
+    if (!a || !b) return false;
+    while (*a && *b) {
+        char ca = (*a >= 'A' && *a <= 'Z') ? (char)(*a + ('a' - 'A')) : *a;
+        char cb = (*b >= 'A' && *b <= 'Z') ? (char)(*b + ('a' - 'A')) : *b;
+        if (ca != cb) return false;
+        a++;
+        b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static void uppercase_ascii_in_place(char *s) {
+    if (!s) return;
+    for (; *s; s++) {
+        if (*s >= 'a' && *s <= 'z') {
+            *s = (char)(*s - ('a' - 'A'));
+        }
+    }
+}
+
 static void build_scene_doors(void) {
     g.door_count = 0;
     g.nearest_door = -1;
@@ -1385,14 +1569,17 @@ static void build_scene_doors(void) {
         copy_pop_str(D->id, V->id, sizeof(V->id));
         copy_pop_str(D->label_text, V->label, sizeof(V->label));
         if (V->label[0] == '\0') {
-            snprintf(V->label, sizeof(V->label), "%s", V->id[0] ? V->id : "ENTER");
+            bool is_exit = (strncmp(V->id, "exit", 4) == 0 || strncmp(V->id, "Exit", 4) == 0);
+            snprintf(V->label, sizeof(V->label), "%s", is_exit ? "EXIT" : "ENTER");
         }
+        uppercase_ascii_in_place(V->label);
         copy_pop_str(D->target_scene, V->target_raw, sizeof(V->target_raw));
         V->has_target = parse_door_target(
             V->target_raw,
             V->target_island, sizeof(V->target_island),
             V->target_scene, sizeof(V->target_scene)
         );
+        V->is_map_exit = (V->has_target && ascii_ieq_cstr(V->target_island, "map"));
 
         float dx = D->x;
         float dy = D->y;
@@ -1407,23 +1594,96 @@ static void build_scene_doors(void) {
         }
         V->x = dx;
         V->y = dy;
+        V->left = dx - 44.0f;
+        V->right = dx + 44.0f;
+        V->top = dy - 110.0f;
+        V->bottom = dy + 16.0f;
+        V->has_bounds = false;
         g.door_count++;
     }
 }
 
-static void draw_gaf_layer(int slot, float cam_x, float cam_y) {
+static void sync_doors_from_gaf_triggers(const PopGafScene *S) {
+    if (!S || S->trigger_count == 0 || g.door_count == 0) return;
+    for (size_t i = 0; i < g.door_count; i++) {
+        popc_door_view_t *V = &g.doors[i];
+        if (!V->id[0]) continue;
+        for (size_t j = 0; j < S->trigger_count; j++) {
+            const PopGafTrigger *T = &S->triggers[j];
+            if (!ascii_ieq_cstr(V->id, T->name)) continue;
+            float l = T->left;
+            float r = T->right;
+            float t = T->top;
+            float b = T->bottom;
+            if (r - l < 88.0f) {
+                float cx = (l + r) * 0.5f;
+                l = cx - 44.0f;
+                r = cx + 44.0f;
+            }
+            if (b - t < 110.0f) {
+                t = b - 110.0f;
+            }
+            V->left = l;
+            V->right = r;
+            V->top = t;
+            V->bottom = b;
+            V->x = (l + r) * 0.5f;
+            V->y = b;
+            V->has_bounds = true;
+            break;
+        }
+    }
+}
+
+static bool door_contains_point(const popc_door_view_t *D, float wx, float wy) {
+    if (!D) return false;
+    return wx >= D->left && wx <= D->right && wy >= D->top && wy <= D->bottom;
+}
+
+static float door_dist_to_player(const popc_door_view_t *D, float px, float py) {
+    float cx = clampf(px, D->left, D->right);
+    float cy = clampf(py - 32.0f, D->top, D->bottom);
+    float dx = px - cx;
+    float dy = (py - 32.0f) - cy;
+    return sqrtf(dx * dx + dy * dy);
+}
+
+static void activate_door(const popc_door_view_t *D) {
+    if (!D || !D->has_target) return;
+    if (D->is_map_exit) {
+        g.menu_tray_open = false;
+        g.active_modal = 1;
+        sync_ui_dom();
+        return;
+    }
+    begin_scene_travel(D->target_island, D->target_scene);
+}
+
+static int layer_slot_from_asset(pop_str_t asset) {
+    if (!asset.data || asset.len == 0) return -1;
+    char name[64];
+    copy_pop_str(asset, name, sizeof(name));
+    char *slash = strrchr(name, '/');
+    const char *base = slash ? (slash + 1) : name;
+    if (strncmp(base, "backdrop", 8) == 0) return POPC_LAYER_BACKDROP;
+    if (strncmp(base, "clouds", 6) == 0) return POPC_LAYER_CLOUDS;
+    if (strncmp(base, "background", 10) == 0) return POPC_LAYER_BACKGROUND;
+    if (strncmp(base, "interactive3", 12) == 0) return POPC_LAYER_INTERACTIVE3;
+    if (strncmp(base, "interactive2", 12) == 0) return POPC_LAYER_INTERACTIVE2;
+    if (strncmp(base, "interactive", 11) == 0) return POPC_LAYER_INTERACTIVE;
+    if (strncmp(base, "foreground", 10) == 0) return POPC_LAYER_FOREGROUND;
+    return -1;
+}
+
+static void draw_gaf_layer(int slot, float cam_x, float cam_y, float rate) {
     if (slot < 0 || slot >= POPC_MAX_GAF_LAYERS || !g.gaf_loaded[slot]) {
         return;
     }
     const PopGafScene *L = &g.gaf_layers[slot];
 
-    /* Parallax depth factors: backdrop (0.35x cam X) and clouds (0.55x cam X + drift). */
-    float eff_cam_x = cam_x;
-    if (slot == POPC_LAYER_BACKDROP) {
-        eff_cam_x = g.scene.bounds.left + (cam_x - g.scene.bounds.left) * 0.35f;
-    } else if (slot == POPC_LAYER_CLOUDS) {
-        eff_cam_x = g.scene.bounds.left + (cam_x - g.scene.bounds.left) * 0.55f;
-    }
+    /* Use real scene.xml layer rate (1.0 by default so backdrop aligns seamlessly with background). */
+    float eff_cam_x = g.scene.bounds.left + (cam_x - g.scene.bounds.left) * rate;
+    float eff_cam_y = g.scene.bounds.top + (cam_y - g.scene.bounds.top) * rate;
 
     float scene_w = g.scene.bounds.right - g.scene.bounds.left;
     if (scene_w < 1600.0f) scene_w = 1600.0f;
@@ -1454,7 +1714,7 @@ static void draw_gaf_layer(int slot, float cam_x, float cam_y) {
                 tx += sinf(g.sim_elapsed * 0.14f + phase) * 26.0f;
             }
             ty += sinf(g.sim_elapsed * 0.72f + phase) * 3.5f;
-        } else if (slot >= POPC_LAYER_BACKGROUND && slot <= POPC_LAYER_INTERACTIVE3) {
+        } else if (slot == POPC_LAYER_INTERACTIVE) {
             /* Gentle bobbing on floating sky/blimp/flag props well above ground level. */
             if (ty < g.scene_floor_y - 260.0f && sprite_w < 600.0f && sprite_h < 420.0f) {
                 ty += sinf(g.sim_elapsed * 1.35f + phase) * 4.5f;
@@ -1463,13 +1723,67 @@ static void draw_gaf_layer(int slot, float cam_x, float cam_y) {
 
         js_draw_gaf_sprite(
             p->a, p->b, p->c, p->d,
-            tx - eff_cam_x, ty - cam_y,
+            tx - eff_cam_x, ty - eff_cam_y,
             p->alpha,
             el->x, el->y, el->w, el->h,
             el->pivot_x, el->pivot_y,
             el->scale,
             el->is_rotated ? 1 : 0
         );
+    }
+}
+
+static void draw_scene_layers_pass(bool front_pass, float cam_x, float cam_y) {
+    bool drawn[POPC_MAX_GAF_LAYERS];
+    memset(drawn, 0, sizeof(drawn));
+
+    bool seen_foreground = false;
+    for (size_t i = 0; i < g.scene.layer_count; i++) {
+        const pop_layer_t *L = &g.scene.layers[i];
+        int slot = layer_slot_from_asset(L->asset);
+        if (slot < 0 || slot >= POPC_MAX_GAF_LAYERS) continue;
+        if (slot == POPC_LAYER_FOREGROUND) {
+            seen_foreground = true;
+        }
+        bool is_front = seen_foreground || (slot == POPC_LAYER_FOREGROUND);
+        if (is_front == front_pass && !drawn[slot]) {
+            float rate = (slot == POPC_LAYER_CLOUDS && L->rate == 1.0f) ? 0.55f : L->rate;
+            draw_gaf_layer(slot, cam_x, cam_y, rate);
+            drawn[slot] = true;
+        }
+    }
+
+    if (!front_pass) {
+        static const int fallback_behind[] = {
+            POPC_LAYER_BACKDROP,
+            POPC_LAYER_CLOUDS,
+            POPC_LAYER_BACKGROUND,
+            POPC_LAYER_INTERACTIVE,
+            POPC_LAYER_INTERACTIVE2,
+            POPC_LAYER_INTERACTIVE3
+        };
+        for (size_t i = 0; i < sizeof(fallback_behind) / sizeof(fallback_behind[0]); i++) {
+            int slot = fallback_behind[i];
+            if (!g.gaf_loaded[slot] || drawn[slot]) continue;
+            /* Skip slots explicitly scheduled after foreground in scene.xml. */
+            bool scheduled_front = false;
+            bool fg = false;
+            for (size_t j = 0; j < g.scene.layer_count; j++) {
+                int s2 = layer_slot_from_asset(g.scene.layers[j].asset);
+                if (s2 == POPC_LAYER_FOREGROUND) fg = true;
+                if (s2 == slot && fg) {
+                    scheduled_front = true;
+                    break;
+                }
+            }
+            if (!scheduled_front) {
+                float rate = (slot == POPC_LAYER_CLOUDS) ? 0.55f : 1.0f;
+                draw_gaf_layer(slot, cam_x, cam_y, rate);
+                drawn[slot] = true;
+            }
+        }
+    } else if (g.gaf_loaded[POPC_LAYER_FOREGROUND] && !drawn[POPC_LAYER_FOREGROUND]) {
+        draw_gaf_layer(POPC_LAYER_FOREGROUND, cam_x, cam_y, 1.0f);
     }
 }
 
@@ -1711,6 +2025,18 @@ int popc_load_bundle(const char *island, const char *scene_name,
     build_scene_doors();
 
     g.scene_loaded = true;
+    g.climbing = false;
+    g.in_water = false;
+    g.climb_time = 0.0f;
+    g.scene_bounce_vy = -1000.0f;
+    for (size_t i = 0; i < g.scene.hit_count; i++) {
+        const pop_hit_t *H = &g.scene.hits[i];
+        if ((pop_str_eq(H->type, "bounce") || pop_str_eq(H->type, "wireBounce") ||
+             pop_str_eq(H->type, "platformRebound")) && H->bounce_vy < -300.0f) {
+            g.scene_bounce_vy = clampf(H->bounce_vy, -1350.0f, -850.0f);
+            break;
+        }
+    }
     snap_camera_to_player();
     g.click_move_active = false;
     g.walk_time = 0.0f;
@@ -1738,13 +2064,20 @@ const char *popc_get_hit_table_json(void) {
         const pop_hit_t *H = &g.scene.hits[i];
         if (!H->has_color) continue;
         int kind = POPC_HIT_EMPTY;
-        if (H->is_platform || pop_str_eq(H->type, "platform") ||
-            pop_str_eq(H->type, "bounce") || pop_str_eq(H->type, "water")) {
-            kind = POPC_HIT_PLATFORM;
+        if (pop_str_eq(H->type, "bounce") || pop_str_eq(H->type, "wireBounce") ||
+            pop_str_eq(H->type, "platformRebound")) {
+            kind = POPC_HIT_BOUNCE;
+        } else if (pop_str_eq(H->type, "water")) {
+            kind = POPC_HIT_WATER;
+        } else if (pop_str_eq(H->type, "ceiling")) {
+            kind = POPC_HIT_CEILING;
         } else if (pop_str_eq(H->type, "climb")) {
             kind = POPC_HIT_CLIMB;
         } else if (pop_str_eq(H->type, "wall")) {
             kind = POPC_HIT_WALL;
+        } else if (H->is_platform || pop_str_eq(H->type, "platform") ||
+                   pop_str_eq(H->type, "movingPlatform") || pop_str_eq(H->type, "platformTop")) {
+            kind = POPC_HIT_PLATFORM;
         }
         if (kind == POPC_HIT_EMPTY) continue;
         pos += snprintf(
@@ -1840,6 +2173,9 @@ int popc_load_gaf_layer(int layer_slot, const uint8_t *payload, int payload_len)
     }
     g.gaf_layers[layer_slot] = parsed;
     g.gaf_loaded[layer_slot] = true;
+    if (parsed.trigger_count > 0) {
+        sync_doors_from_gaf_triggers(&g.gaf_layers[layer_slot]);
+    }
     return (int)parsed.placement_count;
 }
 
@@ -2260,8 +2596,7 @@ void popc_key(int key_code, int down) {
         case 69:
         case 13:
             if (is_down && g.nearest_door >= 0 && g.doors[g.nearest_door].has_target) {
-                begin_scene_travel(g.doors[g.nearest_door].target_island,
-                                   g.doors[g.nearest_door].target_scene);
+                activate_door(&g.doors[g.nearest_door]);
             }
             break;
         default:
@@ -2283,8 +2618,7 @@ void popc_pointer(float canvas_x, float canvas_y, int event_type) {
     g.hovered_door = -1;
     for (size_t i = 0; i < g.door_count; i++) {
         const popc_door_view_t *D = &g.doors[i];
-        if (world_x >= D->x - 44.0f && world_x <= D->x + 44.0f &&
-            world_y >= D->y - 110.0f && world_y <= D->y + 16.0f) {
+        if (door_contains_point(D, world_x, world_y)) {
             g.hovered_door = (int)i;
             break;
         }
@@ -2349,10 +2683,8 @@ void popc_pointer(float canvas_x, float canvas_y, int event_type) {
 
         if (g.hovered_door >= 0 && g.doors[g.hovered_door].has_target) {
             const popc_door_view_t *D = &g.doors[g.hovered_door];
-            float dx = fabsf(g.eng.player.x - D->x);
-            float dy = fabsf(g.eng.player.y - D->y);
-            if (dx <= 90.0f && dy <= 120.0f) {
-                begin_scene_travel(D->target_island, D->target_scene);
+            if (door_dist_to_player(D, g.eng.player.x, g.eng.player.y) <= 85.0f) {
+                activate_door(D);
             } else {
                 g.pending_interact_door = g.hovered_door;
                 g.pending_interact_npc = -1;
@@ -2398,10 +2730,66 @@ static void step_player_physics_tick(float dt, bool want_kb_jump) {
     float jump_dx = 0.0f;
     float jump_dy = 0.0f;
 
+    bool on_climb = (g.hit_mask && is_on_climb_surface(pl->x, pl->y));
+    float climb_dir_y = 0.0f;
+    float climb_dir_x = 0.0f;
+
     if (controls_enabled) {
         int kb_dir = 0;
         if (g.key_left) kb_dir -= 1;
         if (g.key_right) kb_dir += 1;
+
+        if (on_climb) {
+            if (g.key_up) climb_dir_y -= 1.0f;
+            if (g.key_down) climb_dir_y += 1.0f;
+            climb_dir_x = (float)kb_dir;
+            if (climb_dir_y == 0.0f && (g.pointer_down || g.click_move_active)) {
+                float tx = g.pointer_down ? (g.pointer_canvas_x + g.render.camera_x) : g.click_target_x;
+                float ty = g.pointer_down ? (g.pointer_canvas_y + g.render.camera_y) : g.click_target_y;
+                float pdx = tx - pl->x;
+                float pdy = ty - (pl->y - 34.0f);
+                if (fabsf(pdy) > 36.0f && fabsf(pdx) < 95.0f) {
+                    climb_dir_y = (pdy < 0.0f) ? -1.0f : 1.0f;
+                }
+                if (fabsf(pdx) > 22.0f) {
+                    climb_dir_x = (pdx < 0.0f) ? -1.0f : 1.0f;
+                }
+            }
+            if (!g.climbing && climb_dir_y != 0.0f) {
+                g.climbing = true;
+                pl->grounded = false;
+                g.spin_active = false;
+                g.spin_angle = 0.0f;
+            }
+        } else {
+            g.climbing = false;
+        }
+
+        if (g.climbing) {
+            if (g.key_jump && want_kb_jump) {
+                /* Space jumps off the rope/ladder. */
+                g.climbing = false;
+                pl->vy = POPC_JUMP_VEL;
+                pl->vx = climb_dir_x * 260.0f;
+                pl->grounded = false;
+            } else {
+                pl->vx = climb_dir_x * 140.0f;
+                pl->vy = climb_dir_y * 260.0f;
+                if (climb_dir_x < -0.1f) pl->facing_left = true;
+                else if (climb_dir_x > 0.1f) pl->facing_left = false;
+                if (fabsf(pl->vy) > 10.0f) {
+                    g.climb_time += dt * 1.45f;
+                }
+                pl->x += pl->vx * dt;
+                pl->y += pl->vy * dt;
+                if (pl->y < g.scene.bounds.top) {
+                    pl->y = g.scene.bounds.top;
+                    if (pl->vy < 0.0f) pl->vy = 0.0f;
+                }
+                resolve_player_hit_mask(pl->prev_x, pl->prev_y);
+                return;
+            }
+        }
 
         if (kb_dir != 0) {
             move_to_target = true;
@@ -2446,10 +2834,15 @@ static void step_player_physics_tick(float dt, bool want_kb_jump) {
             }
         }
 
-        if (want_kb_jump && pl->grounded) {
+        if (want_kb_jump && (pl->grounded || g.in_water)) {
             trigger_jump = true;
             ballistic_jump = false;
         }
+    } else if (g.climbing) {
+        /* Hold position on rope/ladder when dialog or modal is open. */
+        pl->vx = 0.0f;
+        pl->vy = 0.0f;
+        return;
     }
 
     if (pl->grounded) {
@@ -2483,8 +2876,13 @@ static void step_player_physics_tick(float dt, bool want_kb_jump) {
         );
     }
 
-    if (trigger_jump && pl->grounded) {
-        if (ballistic_jump) {
+    if (trigger_jump && (pl->grounded || g.in_water)) {
+        if (g.in_water && !pl->grounded) {
+            pl->vy = -560.0f;
+            pl->grounded = false;
+            g.spin_active = false;
+            g.spin_angle = 0.0f;
+        } else if (ballistic_jump) {
             /* Line-by-line Poptropica.js JumpState ballistic arc solve. */
             float d = fabsf(jump_dx) + 32.0f;
             float h = fmaxf(60.0f, -jump_dy);
@@ -2522,7 +2920,20 @@ static void step_player_physics_tick(float dt, bool want_kb_jump) {
         pl->facing_left = false;
     }
 
-    pl->vy = fminf(pl->vy + POPC_GRAVITY * dt, POPC_MAX_FALL);
+    if (g.in_water) {
+        /* Buoyancy and swim drag inside water hits. */
+        float water_grav = POPC_GRAVITY * 0.25f;
+        pl->vy += water_grav * dt;
+        if (hit_mask_sample(pl->x, pl->y - 28.0f) == POPC_HIT_WATER) {
+            pl->vy -= 480.0f * dt;
+        }
+        if (g.key_up) pl->vy = fminf(pl->vy, -240.0f);
+        if (g.key_down) pl->vy = fmaxf(pl->vy, 200.0f);
+        pl->vx *= 0.90f;
+        pl->vy = clampf(pl->vy * 0.94f, -560.0f, 320.0f);
+    } else {
+        pl->vy = fminf(pl->vy + POPC_GRAVITY * dt, POPC_MAX_FALL);
+    }
 
     pl->x += pl->vx * dt;
     pl->y += pl->vy * dt;
@@ -2687,12 +3098,10 @@ void popc_frame(double raw_dt) {
         }
     } else if (g.pending_interact_door >= 0 && (size_t)g.pending_interact_door < g.door_count) {
         const popc_door_view_t *D = &g.doors[g.pending_interact_door];
-        float dx = fabsf(g.eng.player.x - D->x);
-        float dy = fabsf(g.eng.player.y - D->y);
-        if (dx <= 85.0f && dy <= 125.0f && D->has_target) {
+        if (door_dist_to_player(D, g.eng.player.x, g.eng.player.y) <= 85.0f && D->has_target) {
             g.pending_interact_door = -1;
             g.click_move_active = false;
-            begin_scene_travel(D->target_island, D->target_scene);
+            activate_door(D);
             return;
         }
     }
@@ -2701,11 +3110,9 @@ void popc_frame(double raw_dt) {
     float cam_y = g.render.camera_y;
 
     g.nearest_door = -1;
-    float best_dist = 96.0f;
+    float best_dist = 92.0f;
     for (size_t i = 0; i < g.door_count; i++) {
-        float dx = g.render.player_x - g.doors[i].x;
-        float dy = g.render.player_y - g.doors[i].y;
-        float dist = sqrtf(dx * dx + dy * dy);
+        float dist = door_dist_to_player(&g.doors[i], g.render.player_x, g.render.player_y);
         if (dist < best_dist) {
             best_dist = dist;
             g.nearest_door = (int)i;
@@ -2714,13 +3121,8 @@ void popc_frame(double raw_dt) {
 
     js_begin_frame(g.view_w, g.view_h);
 
-    /* Real Poptropica GAF scene layers behind characters. */
-    draw_gaf_layer(POPC_LAYER_BACKDROP, cam_x, cam_y);
-    draw_gaf_layer(POPC_LAYER_CLOUDS, cam_x, cam_y);
-    draw_gaf_layer(POPC_LAYER_BACKGROUND, cam_x, cam_y);
-    draw_gaf_layer(POPC_LAYER_INTERACTIVE, cam_x, cam_y);
-    draw_gaf_layer(POPC_LAYER_INTERACTIVE2, cam_x, cam_y);
-    draw_gaf_layer(POPC_LAYER_INTERACTIVE3, cam_x, cam_y);
+    /* Real Poptropica GAF scene layers behind characters (in scene.xml layer order). */
+    draw_scene_layers_pass(false, cam_x, cam_y);
 
     /* Scene NPCs rendered with real Poptropica rig + GAF parts. */
     for (size_t i = 0; i < g.render.npc_count && i < g.scene.npc_count; i++) {
@@ -2756,12 +3158,19 @@ void popc_frame(double raw_dt) {
             g.npc_anim_time[i],
             speaking, 0.0f, nlook
         );
+        if (!speaking && is_npc_quest_marker_active(N)) {
+            float bob = sinf(g.sim_elapsed * 4.2f + (float)i * 0.9f) * 4.5f;
+            js_draw_quest_marker(sx, sy - 118.0f, bob);
+        }
     }
 
     /* Playable Poptropican character rendered with real Poptropica rig + GAF parts. */
     PopAnimId pl_anim = POP_ANIM_STAND;
     float pl_time = g.sim_elapsed;
-    if (!g.eng.player.grounded) {
+    if (g.climbing) {
+        pl_anim = (fabsf(g.eng.player.vy) > 10.0f) ? POP_ANIM_WALK : POP_ANIM_STAND;
+        pl_time = g.climb_time;
+    } else if (!g.eng.player.grounded) {
         pl_anim = POP_ANIM_JUMP;
         pl_time = g.jump_time;
     } else if (fabsf(g.eng.player.vx) >= POPC_WALK_SPEED) {
@@ -2778,14 +3187,15 @@ void popc_frame(double raw_dt) {
         player_speaking, g.spin_active ? -g.spin_angle : 0.0f, &g.player_look
     );
 
-    /* Real Poptropica foreground GAF layer on top of characters. */
-    draw_gaf_layer(POPC_LAYER_FOREGROUND, cam_x, cam_y);
+    /* Real Poptropica foreground GAF layer(s) on top of characters. */
+    draw_scene_layers_pass(true, cam_x, cam_y);
 
     /* Contextual door sign only when hovering or standing at a door. */
     int active_door = g.hovered_door >= 0 ? g.hovered_door : g.nearest_door;
     if (!g.dialog.active && active_door >= 0 && (size_t)active_door < g.door_count) {
         const popc_door_view_t *D = &g.doors[active_door];
-        js_draw_door_label(D->x - cam_x, D->y - cam_y, D->label);
+        float label_world_y = D->has_bounds ? D->top : (D->y - 102.0f);
+        js_draw_door_label(D->x - cam_x, label_world_y - cam_y, D->label);
     }
 
     /* Line-by-line Poptropica.js NavigationArrowSystem cursor telemetry. */

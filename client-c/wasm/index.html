@@ -999,6 +999,116 @@
       white-space: nowrap;
     }
 
+    .pop-hud-top-left {
+      position: absolute;
+      top: 14px;
+      left: 16px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      pointer-events: none;
+      z-index: 4;
+    }
+
+    .pop-hud-account-pill {
+      pointer-events: auto;
+      display: none;
+      align-items: center;
+      gap: 8px;
+      height: 36px;
+      padding: 0 12px 0 8px;
+      border-radius: 999px;
+      border: 2.5px solid #FFFFFF;
+      background: linear-gradient(180deg, #32A2FF 0%, #1C8CF8 54%, #0C66C8 100%);
+      box-shadow: 0 4px 12px rgba(8, 36, 82, 0.38), inset 0 2px 0 rgba(255, 255, 255, 0.42);
+      color: #FFFFFF;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 14px;
+      text-shadow: 0 1px 0 rgba(8, 36, 82, 0.72);
+    }
+
+    .pop-hud-account-pill.is-visible {
+      display: inline-flex;
+    }
+
+    .pop-hud-user-name {
+      max-width: 120px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 14px;
+      letter-spacing: 0.02em;
+    }
+
+    .pop-hud-member-badge {
+      display: none;
+      align-items: center;
+      gap: 3px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1.5px solid #FFF3BF;
+      background: linear-gradient(180deg, #FFD43B 0%, #F59F00 100%);
+      color: #5C3400;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      text-shadow: none;
+    }
+
+    .pop-hud-member-badge.is-member {
+      display: inline-flex;
+    }
+
+    .pop-hud-credits-chip {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 9px 2px 5px;
+      border-radius: 999px;
+      border: 2px solid #FFFFFF;
+      background: linear-gradient(180deg, #51CF66 0%, #2F9E44 100%);
+      color: #FFFFFF;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 14px;
+      line-height: 1;
+      text-shadow: 0 1px 0 rgba(12, 64, 28, 0.72);
+      transition: transform 90ms ease, filter 90ms ease;
+    }
+
+    .pop-hud-credits-chip:hover {
+      transform: scale(1.05);
+      filter: brightness(1.07);
+    }
+
+    .pop-hud-daily-btn {
+      pointer-events: auto;
+      appearance: none;
+      display: none;
+      align-items: center;
+      gap: 5px;
+      height: 36px;
+      padding: 0 12px 0 8px;
+      border-radius: 999px;
+      border: 2.5px solid #FFFFFF;
+      background: linear-gradient(180deg, #FFD43B 0%, #F59F00 56%, #E67700 100%);
+      box-shadow: 0 4px 12px rgba(8, 36, 82, 0.36), inset 0 2px 0 rgba(255, 255, 255, 0.5);
+      color: #FFFFFF;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 14px;
+      letter-spacing: 0.03em;
+      text-shadow: 0 1px 0 rgba(110, 44, 0, 0.75);
+      transition: transform 100ms ease, filter 100ms ease;
+    }
+
+    .pop-hud-daily-btn.is-visible {
+      display: inline-flex;
+    }
+
+    .pop-hud-daily-btn:hover {
+      transform: scale(1.05);
+      filter: brightness(1.06);
+    }
+
     .pop-hud-bottom-right {
       position: absolute;
       right: 16px;
@@ -1062,16 +1172,17 @@
 
     /* Real Comic Word Balloon Overlay */
     @keyframes popBalloonPopIn {
-      from { transform: scale(0.85); opacity: 0.25; }
-      to   { transform: scale(1); opacity: 1; }
+      0%   { transform: scale(0.78); opacity: 0; }
+      72%  { transform: scale(1.03); opacity: 1; }
+      100% { transform: scale(1); opacity: 1; }
     }
 
     #popWordBalloon {
       position: absolute;
       z-index: 16;
       display: none;
-      max-width: 310px;
-      min-width: 150px;
+      max-width: 320px;
+      min-width: 156px;
       transform: translate(-50%, -100%);
       pointer-events: auto;
     }
@@ -1079,27 +1190,32 @@
     .pop-balloon-box {
       position: relative;
       background: #FFFFFF;
-      border: 3px solid #1F2A38;
-      border-radius: 18px;
-      padding: 12px 16px;
-      box-shadow: 0 6px 16px rgba(10, 28, 52, 0.28);
-      color: #111827;
+      border: 3px solid #13294B;
+      border-radius: 20px;
+      padding: 12px 17px;
+      box-shadow: 0 8px 18px rgba(10, 28, 52, 0.30), inset 0 2px 0 rgba(255, 255, 255, 0.96);
+      color: #10243E;
       font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
       font-size: 17px;
       font-weight: 700;
-      line-height: 1.25;
+      letter-spacing: 0.015em;
+      line-height: 1.28;
       text-align: center;
       transform-origin: center bottom;
-      animation: popBalloonPopIn 110ms cubic-bezier(0.2, 0.85, 0.35, 1) both;
+      animation: popBalloonPopIn 150ms cubic-bezier(0.22, 1.15, 0.36, 1) both;
+    }
+
+    .pop-balloon-box.is-player {
+      background: #F0F8FF;
     }
 
     .pop-balloon-tail {
       position: absolute;
       left: 50%;
-      bottom: -15px;
+      bottom: -16px;
       transform: translateX(-50%);
-      width: 24px;
-      height: 16px;
+      width: 26px;
+      height: 17px;
       pointer-events: none;
     }
 
@@ -1107,7 +1223,7 @@
       display: flex;
       flex-direction: column;
       gap: 7px;
-      min-width: 220px;
+      min-width: 224px;
     }
 
     .pop-choice-btn {
@@ -1115,13 +1231,15 @@
       padding: 8px 14px;
       border-radius: 14px;
       border: 2.5px solid #FFFFFF;
-      background: linear-gradient(180deg, #32A2FF 0%, #1C8CF8 52%, #0A62D0 100%);
-      box-shadow: 0 3px 8px rgba(8, 42, 98, 0.32);
+      background: linear-gradient(180deg, #4AB8FF 0%, #1C8CF8 52%, #0A62D0 100%);
+      box-shadow: 0 3px 8px rgba(8, 42, 98, 0.32), inset 0 2px 0 rgba(255, 255, 255, 0.36);
       color: #FFFFFF;
       font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
       font-size: 15px;
-      line-height: 1.2;
+      letter-spacing: 0.02em;
+      line-height: 1.22;
       text-align: center;
+      text-shadow: 0 1px 0 rgba(8, 36, 82, 0.68);
       transition: transform 90ms ease, filter 90ms ease;
     }
 
@@ -1796,10 +1914,325 @@
       background: linear-gradient(180deg, #FF6B6B 0%, #D92D20 100%);
     }
 
+    .pop-store-header-tools {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .pop-daily-pill-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 11px 4px 7px;
+      border-radius: 999px;
+      border: 2.5px solid #FFFFFF;
+      background: linear-gradient(180deg, #9CE232 0%, #67B314 100%);
+      box-shadow: 0 3px 8px rgba(8, 36, 82, 0.34);
+      color: #FFFFFF;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 14px;
+      letter-spacing: 0.03em;
+      text-shadow: 0 1px 0 rgba(20, 74, 12, 0.72);
+      white-space: nowrap;
+      transition: transform 90ms ease, filter 90ms ease;
+    }
+
+    .pop-daily-pill-btn:hover {
+      transform: scale(1.05);
+      filter: brightness(1.06);
+    }
+
+    /* Daily Bonus Popup Modal */
+    .pop-daily-card {
+      position: relative;
+      width: min(640px, 94%);
+      border-radius: 20px;
+      border: 4px solid #163B6B;
+      background: #F0F8FF;
+      box-shadow: 0 18px 42px rgba(6, 26, 58, 0.56);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      color: #163B6B;
+    }
+
+    .pop-daily-header {
+      position: relative;
+      padding: 18px 54px 16px 20px;
+      background: repeating-conic-gradient(from -6deg at 50% 115%, #4AC0FF 0deg 10deg, #1E98F2 10deg 20deg);
+      border-bottom: 3px solid #163B6B;
+      text-align: center;
+      overflow: hidden;
+    }
+
+    .pop-daily-title {
+      position: relative;
+      z-index: 2;
+      margin: 0;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 30px;
+      letter-spacing: 0.03em;
+      color: #FFFFFF;
+      text-shadow: 0 3px 0 #0E4B94;
+    }
+
+    .pop-daily-sub {
+      position: relative;
+      z-index: 2;
+      margin: 4px 0 0;
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 14px;
+      color: #FFF8D6;
+      text-shadow: 0 1px 2px rgba(10, 42, 92, 0.75);
+    }
+
+    .pop-daily-body {
+      padding: 16px 18px 18px;
+      background: linear-gradient(180deg, #FFFFFF 0%, #EAF5FF 100%);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .pop-daily-track {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 7px;
+    }
+
+    @media (max-width: 600px) {
+      .pop-daily-track {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+
+    .pop-daily-day {
+      position: relative;
+      border-radius: 14px;
+      border: 2.5px solid #9EC9F7;
+      background: #F6FBFF;
+      padding: 8px 4px 7px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      text-align: center;
+    }
+
+    .pop-daily-day.is-claimed {
+      border-color: #2F9E44;
+      background: #EBFBEE;
+    }
+
+    .pop-daily-day.is-today {
+      border-color: #F59F00;
+      background: linear-gradient(180deg, #FFF9DB 0%, #FFE89E 100%);
+      box-shadow: 0 0 0 2px rgba(245, 159, 0, 0.28);
+    }
+
+    .pop-daily-day.is-milestone {
+      border-color: #E67700;
+    }
+
+    .pop-daily-day-num {
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 12px;
+      color: #0E58B8;
+      letter-spacing: 0.03em;
+    }
+
+    .pop-daily-day-amt {
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 13px;
+      color: #146C2E;
+    }
+
+    .pop-daily-day-tag {
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 10px;
+      font-weight: 700;
+      color: #3B6092;
+      text-transform: uppercase;
+    }
+
+    .pop-daily-day.is-claimed .pop-daily-day-tag {
+      color: #15803D;
+    }
+
+    .pop-daily-day.is-today .pop-daily-day-tag {
+      color: #B45309;
+    }
+
+    .pop-daily-status {
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 2px solid #9EC9F7;
+      background: #FFFFFF;
+      color: #123B72;
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 13px;
+      text-align: center;
+    }
+
+    .pop-daily-status.is-success {
+      border-color: #2F9E44;
+      background: #EBFBEE;
+      color: #14532D;
+    }
+
+    .pop-daily-status.is-warn {
+      border-color: #F59F00;
+      background: #FFF9DB;
+      color: #7C4A00;
+    }
+
+    .pop-daily-actions {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .pop-daily-claim-btn {
+      appearance: none;
+      min-width: 224px;
+      height: 50px;
+      padding: 0 28px;
+      border-radius: 999px;
+      border: 4px solid #FFFFFF;
+      background: linear-gradient(180deg, #9CE232 0%, #8AD022 48%, #67B314 100%);
+      box-shadow: 0 6px 14px rgba(10, 62, 118, 0.34), inset 0 3px 0 rgba(255, 255, 255, 0.45);
+      color: #FFFFFF;
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 22px;
+      letter-spacing: 0.04em;
+      text-shadow: 0 2px 0 rgba(34, 88, 6, 0.72);
+      transition: transform 100ms ease, filter 100ms ease;
+    }
+
+    .pop-daily-claim-btn:hover:not(:disabled) {
+      transform: scale(1.04);
+      filter: brightness(1.06);
+    }
+
+    .pop-daily-claim-btn:disabled {
+      background: linear-gradient(180deg, #94A3B8 0%, #64748B 100%);
+      box-shadow: none;
+      text-shadow: none;
+    }
+
     /* Costumizer Modal Specifics */
+    .pop-costume-layout {
+      display: flex;
+      gap: 14px;
+      align-items: flex-start;
+    }
+
+    .pop-costume-preview {
+      flex: 0 0 212px;
+      border-radius: 16px;
+      border: 3px solid #163B6B;
+      background: linear-gradient(180deg, #3CAEFF 0%, #89D6FF 62%, #D7F2FF 100%);
+      box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.5), 0 6px 14px rgba(10, 42, 92, 0.2);
+      padding: 12px 10px 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      text-align: center;
+    }
+
+    .pop-costume-preview-stage {
+      position: relative;
+      width: 152px;
+      height: 156px;
+      border-radius: 14px;
+      background: radial-gradient(circle at 50% 42%, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0.14) 72%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    @keyframes popPreviewBounce {
+      0%   { transform: scale(0.93); }
+      55%  { transform: scale(1.05); }
+      100% { transform: scale(1); }
+    }
+
+    .pop-costume-preview-stage.is-updated svg {
+      animation: popPreviewBounce 200ms ease-out;
+    }
+
+    .pop-costume-preview-name {
+      font-family: 'CreativeBlock BB', 'BillyBold', sans-serif;
+      font-size: 17px;
+      color: #0E428A;
+      text-shadow: 0 1px 0 rgba(255, 255, 255, 0.85);
+      line-height: 1.15;
+    }
+
+    .pop-costume-preview-swatches {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+    }
+
+    .pop-costume-swatch-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px 3px 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.86);
+      border: 1.5px solid #7EB6F5;
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 11px;
+      color: #123B72;
+    }
+
+    .pop-costume-summary {
+      width: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 4px;
+    }
+
+    .pop-costume-summary-tag {
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.88);
+      border: 1.5px solid #8CC6F7;
+      font-family: 'BillyBold', 'Montserrat', sans-serif;
+      font-size: 11px;
+      color: #163B6B;
+    }
+
+    .pop-costume-panels {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+
+    @media (max-width: 680px) {
+      .pop-costume-layout {
+        flex-direction: column;
+      }
+      .pop-costume-preview {
+        width: 100%;
+        flex: none;
+      }
+    }
+
     .pop-costume-grid {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 9px;
     }
 
@@ -2156,6 +2589,28 @@
 
       <!-- 1:1 Poptropica In-Game HUD: vertical 8-pill menu + floating 3-bar trigger + SAVE medallion -->
       <div id="popWorldHud">
+        <div class="pop-hud-top-left">
+          <div id="popHudAccountPill" class="pop-hud-account-pill" aria-label="Account and Credits">
+            <span id="popHudUsername" class="pop-hud-user-name"></span>
+            <span id="popHudMemberBadge" class="pop-hud-member-badge" title="Active Membership">&#9733; MEMBER</span>
+            <button id="popHudCreditsBtn" class="pop-hud-credits-chip" type="button" data-pop-event="11" data-pop-clickable="1" title="Open Poptropica Store">
+              <svg viewBox="0 0 22 22" width="16" height="16" aria-hidden="true">
+                <circle cx="11" cy="11" r="9.5" fill="#69DB7C" stroke="#14532D" stroke-width="2" />
+                <text x="11" y="15" text-anchor="middle" fill="#14532D" font-family="'CreativeBlock BB',sans-serif" font-size="11" font-weight="700">P</text>
+              </svg>
+              <span id="popHudCredits">0</span>
+            </button>
+          </div>
+          <button id="popHudDailyBtn" class="pop-hud-daily-btn" type="button" data-pop-clickable="1" title="Claim Daily Bonus Credits">
+            <svg viewBox="0 0 22 22" width="17" height="17" aria-hidden="true">
+              <rect x="3" y="8" width="16" height="11" rx="2" fill="#FFF3BF" stroke="#8F5500" stroke-width="1.8" />
+              <rect x="2" y="5" width="18" height="4" rx="1.2" fill="#FFE066" stroke="#8F5500" stroke-width="1.6" />
+              <line x1="11" y1="5" x2="11" y2="19" stroke="#E03131" stroke-width="2.4" />
+            </svg>
+            <span>DAILY +500</span>
+          </button>
+        </div>
+
         <div id="popHudMenuTray" class="pop-hud-tray" role="toolbar" aria-label="Game Menu">
           <div class="pop-menu-row-top">
             <button id="popHudSoundBtn" class="pop-menu-audio-btn" type="button" data-pop-event="15" data-pop-clickable="1" title="Toggle Audio" aria-label="Toggle Audio">
@@ -2380,13 +2835,24 @@
         <div class="pop-shell-card">
           <div class="pop-shell-header">
             <h2 class="pop-shell-title">Poptropica Store</h2>
-            <div class="pop-coin-pill" title="Your Poptropica Credits">
-              <svg viewBox="0 0 22 22" width="19" height="19" aria-hidden="true">
-                <circle cx="11" cy="11" r="9.5" fill="#40C057" stroke="#FFFFFF" stroke-width="1.8" />
-                <circle cx="11" cy="11" r="6.4" fill="#69DB7C" />
-                <text x="11" y="15" text-anchor="middle" fill="#14532D" font-family="'CreativeBlock BB',sans-serif" font-size="11" font-weight="700">P</text>
-              </svg>
-              <span id="popStoreBalance">0</span>
+            <div class="pop-store-header-tools">
+              <span id="popStoreMemberBadge" class="pop-hud-member-badge" title="Active Membership">&#9733; MEMBER</span>
+              <button id="popStoreDailyBtn" class="pop-daily-pill-btn" type="button" data-pop-clickable="1" title="Claim Daily Bonus Credits">
+                <svg viewBox="0 0 22 22" width="16" height="16" aria-hidden="true">
+                  <rect x="3" y="8" width="16" height="11" rx="2" fill="#FFF3BF" stroke="#14532D" stroke-width="1.8" />
+                  <rect x="2" y="5" width="18" height="4" rx="1.2" fill="#FFE066" stroke="#14532D" stroke-width="1.6" />
+                  <line x1="11" y1="5" x2="11" y2="19" stroke="#E03131" stroke-width="2.2" />
+                </svg>
+                <span>DAILY BONUS</span>
+              </button>
+              <div class="pop-coin-pill" title="Your Poptropica Credits">
+                <svg viewBox="0 0 22 22" width="19" height="19" aria-hidden="true">
+                  <circle cx="11" cy="11" r="9.5" fill="#40C057" stroke="#FFFFFF" stroke-width="1.8" />
+                  <circle cx="11" cy="11" r="6.4" fill="#69DB7C" />
+                  <text x="11" y="15" text-anchor="middle" fill="#14532D" font-family="'CreativeBlock BB',sans-serif" font-size="11" font-weight="700">P</text>
+                </svg>
+                <span id="popStoreBalance">0</span>
+              </div>
             </div>
             <button class="pop-close-x-btn pop-shell-close" type="button" title="Close Store" aria-label="Close Store" data-pop-event="13" data-pop-clickable="1">X</button>
           </div>
@@ -2454,10 +2920,20 @@
             <button type="button" class="pop-shell-tab" data-costume-tab="style" data-pop-clickable="1">Style</button>
           </div>
           <div class="pop-shell-body">
-            <div id="popCostumeTabOutfits"></div>
-            <div id="popCostumeTabSkin" style="display:none;"></div>
-            <div id="popCostumeTabHair" style="display:none;"></div>
-            <div id="popCostumeTabStyle" style="display:none;"></div>
+            <div class="pop-costume-layout">
+              <aside class="pop-costume-preview" aria-label="Character Preview">
+                <div id="popCostumePreviewStage" class="pop-costume-preview-stage"></div>
+                <div id="popCostumePreviewName" class="pop-costume-preview-name">Poptropican</div>
+                <div id="popCostumePreviewSwatches" class="pop-costume-preview-swatches"></div>
+                <div id="popCostumePreviewSummary" class="pop-costume-summary"></div>
+              </aside>
+              <div class="pop-costume-panels">
+                <div id="popCostumeTabOutfits"></div>
+                <div id="popCostumeTabSkin" style="display:none;"></div>
+                <div id="popCostumeTabHair" style="display:none;"></div>
+                <div id="popCostumeTabStyle" style="display:none;"></div>
+              </div>
+            </div>
           </div>
           <div class="pop-shell-footer">
             <div style="display:inline-flex;gap:8px;">
@@ -2522,6 +2998,7 @@
             <div class="pop-setting-row">
               <span>Account: <strong id="popSetAccountLabel">Guest</strong></span>
               <div class="pop-setting-controls">
+                <button id="popSetDailyBtn" class="pop-btn-sm" type="button" data-pop-clickable="1">DAILY BONUS</button>
                 <button id="popSetAccountBtn" class="pop-btn-sm is-green" type="button" data-pop-clickable="1">SAVE / LOG IN</button>
               </div>
             </div>
@@ -2529,6 +3006,39 @@
           <div class="pop-shell-footer">
             <button id="popSetLogoutBtn" class="pop-btn-sm is-red" type="button" data-pop-clickable="1">LOG OUT / TITLE</button>
             <button class="pop-btn-blue" type="button" data-pop-event="13" data-pop-clickable="1">DONE</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Daily Bonus / Claim Your Rewards Popup -->
+      <div id="popDailyBonusModal" class="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Daily Bonus">
+        <div class="pop-daily-card">
+          <div class="pop-daily-header">
+            <svg class="pop-map-header-clouds" viewBox="0 0 640 86" preserveAspectRatio="none" aria-hidden="true">
+              <g fill="#FFFFFF" opacity="0.88">
+                <circle cx="34" cy="76" r="26" />
+                <circle cx="72" cy="66" r="30" />
+                <circle cx="110" cy="78" r="22" />
+                <circle cx="530" cy="78" r="22" />
+                <circle cx="568" cy="66" r="30" />
+                <circle cx="606" cy="76" r="26" />
+              </g>
+            </svg>
+            <h2 class="pop-daily-title">Daily Bonus</h2>
+            <p class="pop-daily-sub">Claim Your Rewards every day to earn Poptropica Credits!</p>
+            <button id="popDailyCloseBtn" class="pop-close-x-btn pop-shell-close" type="button" title="Close Daily Bonus" aria-label="Close Daily Bonus" data-pop-clickable="1">X</button>
+          </div>
+          <div class="pop-daily-body">
+            <div id="popDailyTrack" class="pop-daily-track"></div>
+            <div id="popDailyStatus" class="pop-daily-status"></div>
+            <div class="pop-daily-actions">
+              <button id="popDailyClaimBtn" class="pop-daily-claim-btn" type="button" data-pop-clickable="1">CLAIM CREDITS</button>
+              <button id="popDailyLoginBtn" class="pop-btn-blue" type="button" data-pop-clickable="1" style="display:none;">SAVE / LOG IN</button>
+            </div>
+          </div>
+          <div class="pop-shell-footer">
+            <span id="popDailyBalanceLabel" style="font-family:'CreativeBlock BB','BillyBold',sans-serif;font-size:14px;color:#146C2E;">Balance: 0 Credits</span>
+            <button id="popDailyDoneBtn" class="pop-btn-blue" type="button" data-pop-clickable="1">CLOSE</button>
           </div>
         </div>
       </div>
@@ -2561,7 +3071,7 @@
     </svg>
   </div>
 
-  <script src="popc.js?v=20261209g"></script>
+  <script src="popc.js?v=20261211a"></script>
   <script>
     (function () {
       'use strict';
@@ -3179,6 +3689,13 @@
 
         var img = getTintedPartImage(partKey, entry, tintMode, tintRgb);
         var inv = (elemScale > 0.0001) ? (1.0 / elemScale) : 1.0;
+        var imgW = img.width || 0;
+        var imgH = img.height || 0;
+        var csx = Math.max(0, Math.min(sx, imgW));
+        var csy = Math.max(0, Math.min(sy, imgH));
+        var csw = Math.max(0, Math.min(sw, imgW - csx));
+        var csh = Math.max(0, Math.min(sh, imgH - csy));
+        if (csw <= 0 || csh <= 0) return;
 
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -3192,11 +3709,11 @@
         if (isRotated) {
           ctx.translate(-px * inv, -py * inv);
           ctx.scale(inv, inv);
-          ctx.translate(0, sw);
+          ctx.translate(0, csw);
           ctx.rotate(-Math.PI * 0.5);
-          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+          ctx.drawImage(img, csx, csy, csw, csh, 0, 0, csw, csh);
         } else {
-          ctx.drawImage(img, sx, sy, sw, sh, -px * inv, -py * inv, sw * inv, sh * inv);
+          ctx.drawImage(img, csx, csy, csw, csh, -px * inv, -py * inv, csw * inv, csh * inv);
         }
         ctx.restore();
       };
@@ -3656,6 +4173,40 @@
        * WASM Bridge + Scene & bitmap_hits.gaf Collision Grid Loader
        * ===================================================================== */
       var canvas = document.getElementById('popcCanvas');
+      /* Prevent bilinear atlas bleed seams on stretched sky strips (e.g. backdrop.png). */
+      (function installAtlasSeamGuard() {
+        if (!canvas || typeof canvas.getContext !== 'function') return;
+        var ctx = canvas.getContext('2d');
+        if (!ctx || ctx.__popcSeamGuarded) return;
+        var origDrawImage = ctx.drawImage;
+        ctx.drawImage = function (img, sx, sy, sw, sh, dx, dy, dw, dh) {
+          if (arguments.length === 9 && img && img === window.__popcAtlas && sw > 0 && sh > 0) {
+            var iw = img.width || 0;
+            var ih = img.height || 0;
+            var csx = Math.max(0, Math.min(sx, iw));
+            var csy = Math.max(0, Math.min(sy, ih));
+            var csw = Math.max(0, Math.min(sw, iw - csx));
+            var csh = Math.max(0, Math.min(sh, ih - csy));
+            if (csw <= 0 || csh <= 0) return;
+            if (typeof ctx.getTransform === 'function') {
+              var m = ctx.getTransform();
+              var effX = Math.hypot(m.a, m.b) * (Math.abs(dw) / csw);
+              var effY = Math.hypot(m.c, m.d) * (Math.abs(dh) / csh);
+              if (effX > 1.8 && csw > 4) {
+                csx += 0.5;
+                csw -= 1.0;
+              }
+              if (effY > 1.8 && csh > 4) {
+                csy += 0.5;
+                csh -= 1.0;
+              }
+            }
+            return origDrawImage.call(ctx, img, csx, csy, csw, csh, dx, dy, dw, dh);
+          }
+          return origDrawImage.apply(ctx, arguments);
+        };
+        ctx.__popcSeamGuarded = true;
+      })();
       var mod = null;
       var cInit = null;
       var cResize = null;
@@ -3990,15 +4541,31 @@
       var storePage = 0;
       var STORE_PAGE_SIZE = 12;
       var userCredits = 0;
+      var userMemStatus = '';
+      var dailyClaimsCount = 0;
+      var dailyLastClaimTs = 0;
+      var dailyClaimedToday = false;
       var ownedItemIds = new Set();
       var storeArtCache = new Map();
 
+      var hudAccountPill = document.getElementById('popHudAccountPill');
+      var hudUsernameEl = document.getElementById('popHudUsername');
+      var hudMemberBadgeEl = document.getElementById('popHudMemberBadge');
+      var hudCreditsEl = document.getElementById('popHudCredits');
+      var hudDailyBtn = document.getElementById('popHudDailyBtn');
+      var storeMemberBadgeEl = document.getElementById('popStoreMemberBadge');
+      var storeDailyBtn = document.getElementById('popStoreDailyBtn');
+
       var STORE_FALLBACK_SVG =
         'data:image/svg+xml,' + encodeURIComponent(
-          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
-          '<rect x="6" y="10" width="52" height="44" rx="10" fill="#E7F5FF" stroke="#1C8CF8" stroke-width="3"/>' +
-          '<circle cx="32" cy="32" r="14" fill="#40C057" stroke="#14532D" stroke-width="2.5"/>' +
-          '<text x="32" y="38" text-anchor="middle" fill="#14532D" font-family="sans-serif" font-size="18" font-weight="700">P</text>' +
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72">' +
+          '<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">' +
+          '<stop offset="0%" stop-color="#D7F1FF"/><stop offset="100%" stop-color="#9BD6FF"/>' +
+          '</linearGradient></defs>' +
+          '<rect x="5" y="7" width="62" height="58" rx="12" fill="url(#g)" stroke="#1C8CF8" stroke-width="3"/>' +
+          '<circle cx="36" cy="36" r="17" fill="#40C057" stroke="#14532D" stroke-width="2.6"/>' +
+          '<circle cx="36" cy="36" r="12" fill="#69DB7C"/>' +
+          '<text x="36" y="42" text-anchor="middle" fill="#14532D" font-family="sans-serif" font-size="19" font-weight="700">P</text>' +
           '</svg>'
         );
 
@@ -4054,35 +4621,51 @@
         if (cached) {
           return cached.url ? Promise.resolve(cached.url) : cached.promise;
         }
-        var pngUrl = cfg.assetBase + 'resources/assets/items/store/item' + encodeURIComponent(itemId) + '.png';
+        /* Store items are packaged as item<id>.zip; fetch the zip directly to avoid 404 probes on .png. */
         var zipUrl = cfg.assetBase + 'resources/assets/items/store/item' + encodeURIComponent(itemId) + '.zip';
-        var p = fetch(pngUrl).then(function (res) {
-          if (res.ok) {
-            storeArtCache.set(itemId, { url: pngUrl });
-            return pngUrl;
-          }
-          return fetch(zipUrl).then(function (zres) {
-            if (!zres.ok) throw new Error('404');
-            return zres.arrayBuffer();
-          }).then(function (ab) {
-            return unzipBundle(ab);
-          }).then(function (entries) {
-            var keys = Object.keys(entries);
-            for (var i = 0; i < keys.length; i++) {
-              if (keys[i].endsWith('.png')) {
-                var objUrl = URL.createObjectURL(new Blob([entries[keys[i]]], { type: 'image/png' }));
-                storeArtCache.set(itemId, { url: objUrl });
-                return objUrl;
-              }
+        var wantSuffix = ('item' + itemId + '.png').toLowerCase();
+        var p = fetch(zipUrl).then(function (zres) {
+          if (!zres.ok) throw new Error('HTTP ' + zres.status);
+          return zres.arrayBuffer();
+        }).then(function (ab) {
+          return unzipBundle(ab);
+        }).then(function (entries) {
+          var keys = Object.keys(entries);
+          var pngKey = '';
+          for (var i = 0; i < keys.length; i++) {
+            var lower = keys[i].toLowerCase();
+            if (lower.endsWith(wantSuffix)) {
+              pngKey = keys[i];
+              break;
             }
-            throw new Error('No png');
-          });
+            if (!pngKey && lower.endsWith('.png')) {
+              pngKey = keys[i];
+            }
+          }
+          if (!pngKey) throw new Error('Missing png in item zip');
+          var objUrl = URL.createObjectURL(new Blob([entries[pngKey]], { type: 'image/png' }));
+          storeArtCache.set(itemId, { url: objUrl });
+          return objUrl;
         }).catch(function () {
           storeArtCache.set(itemId, { url: STORE_FALLBACK_SVG });
           return STORE_FALLBACK_SVG;
         });
         storeArtCache.set(itemId, { promise: p });
         return p;
+      }
+
+      function syncAccountHudUi() {
+        var loggedIn = !!(authUser && authPassHash);
+        var isMember = loggedIn && userMemStatus && userMemStatus.indexOf('active') === 0;
+        if (storeBalanceEl) storeBalanceEl.textContent = String(userCredits);
+        if (hudCreditsEl) hudCreditsEl.textContent = String(userCredits);
+        if (hudUsernameEl) hudUsernameEl.textContent = loggedIn ? authUser : '';
+        if (hudAccountPill) hudAccountPill.classList.toggle('is-visible', loggedIn);
+        if (hudMemberBadgeEl) hudMemberBadgeEl.classList.toggle('is-member', isMember);
+        if (storeMemberBadgeEl) storeMemberBadgeEl.classList.toggle('is-member', isMember);
+        if (hudDailyBtn) hudDailyBtn.classList.toggle('is-visible', loggedIn && !dailyClaimedToday);
+        var dailyBal = document.getElementById('popDailyBalanceLabel');
+        if (dailyBal) dailyBal.textContent = 'Balance: ' + userCredits + ' Credits';
       }
 
       function postAuthForm(endpoint, extraParams) {
@@ -4105,15 +4688,35 @@
       function refreshWalletBalance() {
         if (!authUser || !authPassHash) {
           userCredits = 0;
-          if (storeBalanceEl) storeBalanceEl.textContent = '0';
+          userMemStatus = '';
+          dailyClaimsCount = 0;
+          dailyLastClaimTs = 0;
+          dailyClaimedToday = false;
+          syncAccountHudUi();
           return Promise.resolve();
         }
         return postAuthForm('/wallet/balance')
           .then(function (r) { return r.ok ? r.json() : null; })
           .then(function (j) {
-            if (j && j.answer === 'ok' && typeof j.credits === 'number') {
-              userCredits = j.credits;
-              if (storeBalanceEl) storeBalanceEl.textContent = String(userCredits);
+            if (j && j.answer === 'ok') {
+              if (typeof j.credits === 'number') userCredits = j.credits;
+              if (typeof j.memstatus === 'string') userMemStatus = j.memstatus;
+              var ledger = Array.isArray(j.ledger) ? j.ledger : [];
+              var dCount = 0;
+              var lastDaily = 0;
+              for (var i = 0; i < ledger.length; i++) {
+                var row = ledger[i];
+                if (row && row.reason === 'daily_bonus' && Number(row.delta) > 0) {
+                  dCount++;
+                  var ts = Number(row.created_at) || 0;
+                  if (ts > lastDaily) lastDaily = ts;
+                }
+              }
+              dailyClaimsCount = dCount;
+              dailyLastClaimTs = lastDaily;
+              var nowSec = Math.floor(Date.now() / 1000);
+              dailyClaimedToday = (lastDaily > 0 && (nowSec - lastDaily) < 86400);
+              syncAccountHudUi();
             }
           })
           .catch(function () {});
@@ -4277,10 +4880,11 @@
               var newCreds = parseInt(params.get('credits') || '', 10);
               if (!isNaN(newCreds)) {
                 userCredits = newCreds;
-                if (storeBalanceEl) storeBalanceEl.textContent = String(userCredits);
+                syncAccountHudUi();
               }
               if (ans === 'ok') {
                 ownedItemIds.add(item.id);
+                window.popcPlaySfx('effects/get_gem_13.mp3', 0.75);
                 setStoreNotice('Purchased ' + item.name + '! Check your Purchased tab in Quests & Backpack.', false);
                 renderStoreGrid();
                 renderQuestsAndBackpack();
@@ -4370,6 +4974,144 @@
         });
       }
 
+      /* Daily Bonus Popup Modal */
+      var dailyBonusModalEl = document.getElementById('popDailyBonusModal');
+      var dailyTrackEl = document.getElementById('popDailyTrack');
+      var dailyStatusEl = document.getElementById('popDailyStatus');
+      var dailyClaimBtn = document.getElementById('popDailyClaimBtn');
+      var dailyLoginBtn = document.getElementById('popDailyLoginBtn');
+      var dailyCloseBtn = document.getElementById('popDailyCloseBtn');
+      var dailyDoneBtn = document.getElementById('popDailyDoneBtn');
+      var setDailyBtn = document.getElementById('popSetDailyBtn');
+      var dailyClaimBusy = false;
+
+      function renderDailyBonusModal(overrideMsg, overrideCls) {
+        syncAccountHudUi();
+        var loggedIn = !!(authUser && authPassHash);
+        var claimedDays = Math.min(7, dailyClaimsCount % 7 === 0 && dailyClaimsCount > 0 && dailyClaimedToday ? 7 : (dailyClaimsCount % 7));
+        var activeDay = dailyClaimedToday ? -1 : claimedDays;
+
+        if (dailyTrackEl) {
+          var cards = [];
+          for (var d = 0; d < 7; d++) {
+            var isClaimed = d < claimedDays;
+            var isToday = loggedIn && d === activeDay;
+            var isMilestone = (d === 6);
+            var cls = 'pop-daily-day' + (isClaimed ? ' is-claimed' : '') + (isToday ? ' is-today' : '') + (isMilestone ? ' is-milestone' : '');
+            var tag = isClaimed ? 'CLAIMED' : (isToday ? 'TODAY' : (isMilestone ? 'BONUS' : 'READY'));
+            var coinFill = isClaimed ? '#2F9E44' : (isMilestone ? '#F59F00' : '#40C057');
+            var coinInner = isClaimed ? '#69DB7C' : (isMilestone ? '#FFE066' : '#69DB7C');
+            var coinChar = isClaimed ? '&#10003;' : 'P';
+            cards.push(
+              '<div class="' + cls + '">' +
+                '<div class="pop-daily-day-num">DAY ' + (d + 1) + '</div>' +
+                '<svg viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">' +
+                  '<circle cx="14" cy="14" r="12" fill="' + coinFill + '" stroke="#14532D" stroke-width="2" />' +
+                  '<circle cx="14" cy="14" r="8.2" fill="' + coinInner + '" />' +
+                  '<text x="14" y="18.5" text-anchor="middle" fill="#14532D" font-family="\'CreativeBlock BB\',sans-serif" font-size="12" font-weight="700">' + coinChar + '</text>' +
+                '</svg>' +
+                '<div class="pop-daily-day-amt">+500</div>' +
+                '<div class="pop-daily-day-tag">' + tag + '</div>' +
+              '</div>'
+            );
+          }
+          dailyTrackEl.innerHTML = cards.join('');
+        }
+
+        if (dailyStatusEl) {
+          dailyStatusEl.className = 'pop-daily-status' + (overrideCls ? (' ' + overrideCls) : '');
+          if (overrideMsg) {
+            dailyStatusEl.textContent = overrideMsg;
+          } else if (!loggedIn) {
+            dailyStatusEl.classList.add('is-warn');
+            dailyStatusEl.textContent = 'Save your account or log in to claim +500 daily Poptropica Credits.';
+          } else if (dailyClaimedToday) {
+            dailyStatusEl.classList.add('is-success');
+            dailyStatusEl.textContent = 'Today\'s Daily Bonus is already claimed. Come back in 24 hours for your next +500 Credits.';
+          } else {
+            dailyStatusEl.textContent = 'Your daily reward of +500 Poptropica Credits is ready to claim!';
+          }
+        }
+
+        if (dailyClaimBtn) {
+          dailyClaimBtn.style.display = loggedIn ? 'inline-flex' : 'none';
+          dailyClaimBtn.style.alignItems = 'center';
+          dailyClaimBtn.style.justifyContent = 'center';
+          dailyClaimBtn.disabled = !loggedIn || dailyClaimedToday || dailyClaimBusy;
+          dailyClaimBtn.textContent = dailyClaimBusy ? 'CLAIMING...' : (dailyClaimedToday ? 'CLAIMED TODAY' : 'CLAIM CREDITS');
+        }
+        if (dailyLoginBtn) {
+          dailyLoginBtn.style.display = loggedIn ? 'none' : 'inline-flex';
+          dailyLoginBtn.style.alignItems = 'center';
+        }
+      }
+
+      function openDailyBonusModal() {
+        if (!dailyBonusModalEl) return;
+        window.popcPlaySfx('effects/ui_open_bag.mp3', 0.65);
+        dailyBonusModalEl.style.display = 'flex';
+        updateCursorVisual();
+        renderDailyBonusModal('', '');
+        refreshWalletBalance().then(function () {
+          if (dailyBonusModalEl.style.display !== 'none') {
+            renderDailyBonusModal('', '');
+          }
+        });
+      }
+
+      function closeDailyBonusModal() {
+        if (!dailyBonusModalEl || dailyBonusModalEl.style.display === 'none') return;
+        dailyBonusModalEl.style.display = 'none';
+        window.popcPlaySfx('effects/ui_close_cancel.mp3', 0.65);
+        updateCursorVisual();
+      }
+
+      function claimDailyBonus() {
+        if (dailyClaimBusy || !authUser || !authPassHash) return;
+        dailyClaimBusy = true;
+        renderDailyBonusModal('Claiming your daily credits...', '');
+        postAuthForm('/wallet/daily')
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            dailyClaimBusy = false;
+            if (j && j.answer === 'ok') {
+              if (typeof j.credits === 'number') userCredits = j.credits;
+              var granted = Number(j.granted) || 0;
+              dailyClaimedToday = true;
+              if (granted > 0) {
+                dailyClaimsCount++;
+                dailyLastClaimTs = Math.floor(Date.now() / 1000);
+                window.popcPlaySfx('effects/get_gem_13.mp3', 0.85);
+                syncAccountHudUi();
+                renderDailyBonusModal('Claimed +' + granted + ' Credits! New balance: ' + userCredits + ' Credits.', 'is-success');
+              } else {
+                syncAccountHudUi();
+                renderDailyBonusModal('Daily bonus already claimed today. Come back tomorrow!', 'is-warn');
+              }
+            } else {
+              renderDailyBonusModal((j && j.message) ? j.message : 'Could not claim daily bonus.', 'is-warn');
+            }
+          })
+          .catch(function () {
+            dailyClaimBusy = false;
+            renderDailyBonusModal('Daily bonus request failed. Check your connection.', 'is-warn');
+          });
+      }
+
+      if (storeDailyBtn) storeDailyBtn.addEventListener('click', openDailyBonusModal);
+      if (hudDailyBtn) hudDailyBtn.addEventListener('click', openDailyBonusModal);
+      if (setDailyBtn) setDailyBtn.addEventListener('click', openDailyBonusModal);
+      if (dailyCloseBtn) dailyCloseBtn.addEventListener('click', closeDailyBonusModal);
+      if (dailyDoneBtn) dailyDoneBtn.addEventListener('click', closeDailyBonusModal);
+      if (dailyClaimBtn) dailyClaimBtn.addEventListener('click', claimDailyBonus);
+      if (dailyLoginBtn) {
+        dailyLoginBtn.addEventListener('click', function () {
+          closeDailyBonusModal();
+          setLoginModalMode(true);
+          if (cUiEvent) cUiEvent(2);
+        });
+      }
+
       /* Costumizer Modal */
       var costumizerModalEl = document.getElementById('popCostumizerModal');
       var costumizerTabsEl = document.getElementById('popCostumizerTabs');
@@ -4377,7 +5119,80 @@
       var costumeTabSkin = document.getElementById('popCostumeTabSkin');
       var costumeTabHair = document.getElementById('popCostumeTabHair');
       var costumeTabStyle = document.getElementById('popCostumeTabStyle');
+      var costumePreviewStage = document.getElementById('popCostumePreviewStage');
+      var costumePreviewName = document.getElementById('popCostumePreviewName');
+      var costumePreviewSwatches = document.getElementById('popCostumePreviewSwatches');
+      var costumePreviewSummary = document.getElementById('popCostumePreviewSummary');
+      var costumeHeaderName = document.getElementById('popCostumeName');
       var activeCostumeTab = 'outfits';
+
+      function renderCostumePreview(look, animate) {
+        if (!look) return;
+        var skinHex = hexColor(look.skinColor);
+        var hairHex = hexColor(look.hairColor);
+        var lookTitle = look.id || 'Poptropican';
+        if (costumeHeaderName) costumeHeaderName.textContent = lookTitle;
+        if (costumePreviewName) costumePreviewName.textContent = lookTitle;
+
+        if (costumePreviewStage) {
+          var hasFacial = look.facial && look.facial !== 'empty' && look.facial !== 'none';
+          var shirtPalette = ['#1C8CF8', '#40C057', '#FA5252', '#7950F2', '#FD7E14', '#15AABF', '#E64980', '#FAB005'];
+          var pantsPalette = ['#2B4C7E', '#343A40', '#495057', '#1E6091', '#5C3D2E', '#2F5233'];
+          var shirtIdx = Math.abs(parseInt(look.shirt || '1', 10) || 1) % shirtPalette.length;
+          var pantsIdx = Math.abs(parseInt(look.pants || '1', 10) || 1) % pantsPalette.length;
+          var shirtFill = shirtPalette[shirtIdx];
+          var pantsFill = pantsPalette[pantsIdx];
+          var facialSvg = hasFacial
+            ? '<rect x="52" y="49" width="16" height="10" rx="4" fill="rgba(255,255,255,0.65)" stroke="#13294B" stroke-width="2.2"/>' +
+              '<rect x="72" y="49" width="16" height="10" rx="4" fill="rgba(255,255,255,0.65)" stroke="#13294B" stroke-width="2.2"/>' +
+              '<line x1="68" y1="54" x2="72" y2="54" stroke="#13294B" stroke-width="2.2"/>'
+            : '';
+
+          costumePreviewStage.innerHTML =
+            '<svg viewBox="0 0 140 150" width="142" height="148" aria-hidden="true">' +
+              '<ellipse cx="70" cy="136" rx="34" ry="8" fill="rgba(14, 72, 138, 0.24)" />' +
+              '<rect x="56" y="106" width="11" height="24" rx="5" fill="' + pantsFill + '" stroke="#13294B" stroke-width="2.5" />' +
+              '<rect x="73" y="106" width="11" height="24" rx="5" fill="' + pantsFill + '" stroke="#13294B" stroke-width="2.5" />' +
+              '<path d="M51 77 Q70 71 89 77 L93 111 Q70 115 47 111 Z" fill="' + shirtFill + '" stroke="#13294B" stroke-width="2.8" stroke-linejoin="round" />' +
+              '<path d="M51 82 Q39 92 42 104" fill="none" stroke="' + skinHex + '" stroke-width="8" stroke-linecap="round" />' +
+              '<path d="M89 82 Q101 92 98 104" fill="none" stroke="' + skinHex + '" stroke-width="8" stroke-linecap="round" />' +
+              '<circle cx="70" cy="52" r="26" fill="' + skinHex + '" stroke="#13294B" stroke-width="3" />' +
+              '<path d="M44 48 C44 26 60 20 74 22 C88 24 96 34 96 49 C86 38 62 35 44 48 Z" fill="' + hairHex + '" stroke="#13294B" stroke-width="2.6" stroke-linejoin="round" />' +
+              '<circle cx="60" cy="54" r="3.2" fill="#13294B" />' +
+              '<circle cx="80" cy="54" r="3.2" fill="#13294B" />' +
+              '<circle cx="61" cy="53" r="1.1" fill="#FFFFFF" />' +
+              '<circle cx="81" cy="53" r="1.1" fill="#FFFFFF" />' +
+              facialSvg +
+              '<path d="M61 65 Q70 72 79 65" fill="none" stroke="#13294B" stroke-width="2.6" stroke-linecap="round" />' +
+            '</svg>';
+          if (animate) {
+            costumePreviewStage.classList.remove('is-updated');
+            void costumePreviewStage.offsetWidth;
+            costumePreviewStage.classList.add('is-updated');
+          }
+        }
+
+        if (costumePreviewSwatches) {
+          costumePreviewSwatches.innerHTML =
+            '<span class="pop-costume-swatch-chip"><span class="pop-outfit-dot" style="background:' + skinHex + '"></span>Skin</span>' +
+            '<span class="pop-costume-swatch-chip"><span class="pop-outfit-dot" style="background:' + hairHex + '"></span>Hair</span>';
+        }
+
+        if (costumePreviewSummary) {
+          var tags = [
+            'Hair: ' + (look.hair || '1'),
+            'Shirt: ' + (look.shirt || '1'),
+            'Pants: ' + (look.pants || '1'),
+            'Mouth: ' + (look.mouth || '1')
+          ];
+          if (look.facial && look.facial !== 'empty' && look.facial !== 'none') {
+            tags.push('Mask: ' + look.facial);
+          }
+          costumePreviewSummary.innerHTML = tags.map(function (t) {
+            return '<span class="pop-costume-summary-tag">' + escapeHtml(t) + '</span>';
+          }).join('');
+        }
+      }
 
       var POP_SKIN_SWATCHES = [
         0xFDE7B6, 0xF9D5A7, 0xF4B99F, 0xFFAE92,
@@ -4399,11 +5214,12 @@
         return '#' + ((rgb >>> 0) & 0xFFFFFF).toString(16).padStart(6, '0');
       }
 
-      function renderCostumizer() {
+      function renderCostumizer(animatePreview) {
         if (!cGetLookJson) return;
         var look = null;
         try { look = JSON.parse(cGetLookJson()); } catch (_) {}
         if (!look) return;
+        renderCostumePreview(look, !!animatePreview);
 
         if (costumeTabOutfits) {
           var qps = Array.isArray(look.quickpicks) ? look.quickpicks : [];
@@ -4481,25 +5297,25 @@
           var outfitBtn = e.target && e.target.closest ? e.target.closest('[data-outfit-idx]') : null;
           if (outfitBtn && cSetLookPreset) {
             cSetLookPreset(parseInt(outfitBtn.getAttribute('data-outfit-idx'), 10) || 0);
-            renderCostumizer();
+            renderCostumizer(true);
             return;
           }
           var skinBtn = e.target && e.target.closest ? e.target.closest('[data-skin-rgb]') : null;
           if (skinBtn && cSetLookColor) {
             cSetLookColor(0, parseInt(skinBtn.getAttribute('data-skin-rgb'), 10) >>> 0);
-            renderCostumizer();
+            renderCostumizer(true);
             return;
           }
           var hairBtn = e.target && e.target.closest ? e.target.closest('[data-hair-rgb]') : null;
           if (hairBtn && cSetLookColor) {
             cSetLookColor(1, parseInt(hairBtn.getAttribute('data-hair-rgb'), 10) >>> 0);
-            renderCostumizer();
+            renderCostumizer(true);
             return;
           }
           var partBtn = e.target && e.target.closest ? e.target.closest('[data-part-slot]') : null;
           if (partBtn && cSetLookPart) {
             cSetLookPart(partBtn.getAttribute('data-part-slot'), partBtn.getAttribute('data-part-id'));
-            renderCostumizer();
+            renderCostumizer(true);
           }
         });
       }
@@ -4713,8 +5529,14 @@
           authUser = '';
           authPassHash = '';
           userCredits = 0;
+          userMemStatus = '';
+          dailyClaimsCount = 0;
+          dailyLastClaimTs = 0;
+          dailyClaimedToday = false;
           ownedItemIds.clear();
           friendsList = [];
+          closeDailyBonusModal();
+          syncAccountHudUi();
           syncSettingsUi();
           if (cLogout) cLogout();
           else if (cUiEvent) cUiEvent(30);
@@ -4775,22 +5597,24 @@
         var choices = [];
         try { choices = JSON.parse(choicesJson || '[]'); } catch (_) {}
 
+        var tailFill = isPlayer ? '#F0F8FF' : '#FFFFFF';
         var tailSvg =
-          '<svg class="pop-balloon-tail" viewBox="0 0 24 16" aria-hidden="true">' +
-          '<path d="M2 0 L12 14 L22 0" fill="#FFFFFF" stroke="#1F2A38" stroke-width="3" stroke-linejoin="round" />' +
-          '<line x1="3" y1="0" x2="21" y2="0" stroke="#FFFFFF" stroke-width="4" />' +
+          '<svg class="pop-balloon-tail" viewBox="0 0 26 17" aria-hidden="true">' +
+          '<path d="M2 0 L13 15 L24 0" fill="' + tailFill + '" stroke="#13294B" stroke-width="3" stroke-linejoin="round" />' +
+          '<line x1="3" y1="0" x2="23" y2="0" stroke="' + tailFill + '" stroke-width="4.5" />' +
           '</svg>';
 
+        var boxCls = isPlayer ? 'pop-balloon-box is-player' : 'pop-balloon-box';
         if (choices.length > 0) {
           var btns = choices.map(function (lbl, idx) {
             return '<button type="button" class="pop-choice-btn" data-pop-event="' + (41 + idx) +
               '" data-pop-clickable="1">' + escapeHtml(lbl) + '</button>';
           }).join('');
           balloonEl.innerHTML =
-            '<div class="pop-balloon-box"><div class="pop-balloon-choices">' + btns + '</div>' + tailSvg + '</div>';
+            '<div class="' + boxCls + '"><div class="pop-balloon-choices">' + btns + '</div>' + tailSvg + '</div>';
         } else {
           balloonEl.innerHTML =
-            '<div class="pop-balloon-box" role="button" tabindex="0" data-pop-event="40" data-pop-clickable="1">' +
+            '<div class="' + boxCls + '" role="button" tabindex="0" data-pop-event="40" data-pop-clickable="1">' +
             '<div>' + escapeHtml(text) + '</div>' +
             tailSvg +
             '</div>';
@@ -4827,7 +5651,7 @@
           if (!isNaN(evId)) {
             playClickSfxForEvent(evId);
             cUiEvent(evId);
-            if (evId === 17 || evId === 18) renderCostumizer();
+            if (evId === 17 || evId === 18) renderCostumizer(true);
           }
         } else {
           var clickable = e.target && e.target.closest ? e.target.closest('[data-pop-clickable="1"]') : null;
@@ -4848,6 +5672,10 @@
         var tag = document.activeElement ? document.activeElement.tagName : '';
         if (tag === 'INPUT' || tag === 'TEXTAREA') return;
         if (e.keyCode === 27) {
+          if (dailyBonusModalEl && dailyBonusModalEl.style.display && dailyBonusModalEl.style.display !== 'none') {
+            closeDailyBonusModal();
+            return;
+          }
           var modals = document.querySelectorAll('.pop-modal-backdrop');
           for (var mi = 0; mi < modals.length; mi++) {
             if (modals[mi].style.display && modals[mi].style.display !== 'none') {
@@ -4894,7 +5722,7 @@
         window.requestAnimationFrame(rafLoop);
       }
 
-      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261209g'; } })]).then(function (results) {
+      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261211a'; } })]).then(function (results) {
         mod = results[1];
         cInit = mod.cwrap('popc_init', 'number', ['number', 'number']);
         cResize = mod.cwrap('popc_resize', null, ['number', 'number']);

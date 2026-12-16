@@ -25,6 +25,7 @@ declare global {
     __POP_CONFIG__?: PopRuntimeConfig;
     PoppyMods?: PoppyModsAPI;
     haxeCodeLoaded?: () => void;
+    playwireVideo?: (flag?: string) => void;
   }
 }
 
@@ -55,6 +56,25 @@ declare global {
 
   if (typeof window.haxeCodeLoaded !== 'function') {
     window.haxeCodeLoaded = () => {};
+  }
+
+  // SceneManager.loadVideoInterstitial registers #haxeContent.playwireVideoDone and
+  // waits for window.playwireVideo() to invoke it before calling createScene().
+  // Because ShellApi checks window.location.search for "cmg_iframe=1" rather than
+  // lime.embed parameters, non-Firefox desktop browsers trigger a video interstitial
+  // on island travel (GenericPage.loadIsland / HomeHub.loadIslandScene) and stall
+  // permanently on a black screen unless playwireVideo immediately completes it.
+  if (typeof window.playwireVideo !== 'function') {
+    window.playwireVideo = () => {
+      const host = document.getElementById('haxeContent') as
+        | (HTMLElement & { playwireVideoDone?: () => void })
+        | null;
+      if (host && typeof host.playwireVideoDone === 'function') {
+        window.setTimeout(() => {
+          host.playwireVideoDone?.();
+        }, 0);
+      }
+    };
   }
 
   window.PoppyMods = {

@@ -158,6 +158,11 @@ static void parse_scene_node(pop_arena_t *arena, const pop_xml_node_t *scene_nod
                 L->asset = pop_xml_child_text(ch, "asset");
                 pop_str_to_f32(pop_xml_child_text(ch, "offsetX"), &L->offset_x);
                 pop_str_to_f32(pop_xml_child_text(ch, "offsetY"), &L->offset_y);
+                L->rate = 1.0f;
+                pop_str_t rate_txt = pop_xml_child_text(ch, "rate");
+                if (rate_txt.len > 0) {
+                    pop_str_to_f32(rate_txt, &L->rate);
+                }
             }
             scene->layers = layers;
             scene->layer_count = i;
@@ -192,6 +197,11 @@ static void parse_hits_node(pop_arena_t *arena, const pop_xml_node_t *hits_node,
         const pop_xml_node_t *comp = pop_xml_find_child(ch, "component");
         if (comp) {
             pop_xml_get_attr(comp, "type", &H->type);
+            const pop_xml_node_t *vel = pop_xml_find_child(comp, "velocity");
+            if (vel) {
+                pop_str_to_f32(pop_xml_child_text(vel, "x"), &H->bounce_vx);
+                pop_str_to_f32(pop_xml_child_text(vel, "y"), &H->bounce_vy);
+            }
         }
     }
     scene->hits = hits;
@@ -246,6 +256,7 @@ static void parse_npcs_node(pop_arena_t *arena, const pop_xml_node_t *npcs_node,
         pop_xml_get_attr(ch, "id", &N->id);
         pop_xml_get_attr(ch, "event", &N->event);
         pop_xml_get_attr(ch, "variant", &N->variant);
+        pop_xml_get_attr(ch, "questMarker", &N->quest_marker);
 
         const pop_xml_node_t *pos = pop_xml_find_child(ch, "position");
         if (pos) {

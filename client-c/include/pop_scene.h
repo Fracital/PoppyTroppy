@@ -16,6 +16,7 @@ typedef struct pop_layer {
     pop_str_t event;
     float offset_x;
     float offset_y;
+    float rate;
     bool is_hit;
 } pop_layer_t;
 
@@ -23,6 +24,8 @@ typedef struct pop_hit {
     pop_str_t id;
     pop_str_t type;
     uint32_t color;
+    float bounce_vx;
+    float bounce_vy;
     bool has_color;
     bool is_platform;
 } pop_hit_t;
@@ -41,6 +44,7 @@ typedef struct pop_npc {
     pop_str_t id;
     pop_str_t event;
     pop_str_t variant;
+    pop_str_t quest_marker;
     float x;
     float y;
     float range_x;

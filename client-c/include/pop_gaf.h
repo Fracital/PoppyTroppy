@@ -34,6 +34,14 @@ typedef struct PopGafPlacement {
     int32_t depth;
 } PopGafPlacement;
 
+typedef struct PopGafTrigger {
+    char name[48];
+    float left;
+    float top;
+    float right;
+    float bottom;
+} PopGafTrigger;
+
 typedef struct PopGafScene {
     uint8_t fps;
     uint16_t stage_w;
@@ -50,6 +58,9 @@ typedef struct PopGafScene {
 
     PopGafPlacement *placements;
     size_t placement_count;
+
+    PopGafTrigger *triggers;
+    size_t trigger_count;
 } PopGafScene;
 
 /*
