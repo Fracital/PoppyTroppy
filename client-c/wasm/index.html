@@ -4132,7 +4132,7 @@
     </svg>
   </div>
 
-  <script src="popc.js?v=20261216j"></script>
+  <script src="popc.js?v=20261216k"></script>
   <script>
     (function () {
       'use strict';
@@ -5595,9 +5595,22 @@
         if (!canvas || typeof canvas.getContext !== 'function') return;
         var ctx = canvas.getContext('2d');
         if (!ctx || ctx.__popcSeamGuarded) return;
+        function isSceneAtlas(img) {
+          if (!img) return false;
+          if (img === window.__popcAtlas) return true;
+          var layerMap = window.__popcLayerAtlases;
+          if (layerMap) {
+            for (var key in layerMap) {
+              if (Object.prototype.hasOwnProperty.call(layerMap, key) && layerMap[key] === img) {
+                return true;
+              }
+            }
+          }
+          return false;
+        }
         var origDrawImage = ctx.drawImage;
         ctx.drawImage = function (img, sx, sy, sw, sh, dx, dy, dw, dh) {
-          if (arguments.length === 9 && img && img === window.__popcAtlas && sw > 0 && sh > 0) {
+          if (arguments.length === 9 && isSceneAtlas(img) && sw > 0 && sh > 0) {
             var iw = img.width || 0;
             var ih = img.height || 0;
             var csx = Math.max(0, Math.min(sx, iw));
@@ -6006,6 +6019,7 @@
           var itemAssetsPromise = preloadSceneItemAssets(island, sceneName, xmlText);
 
           window.__popcAtlas = null;
+          window.__popcLayerAtlases = {};
           var hitPayload = null;
           var hitAtlas = null;
           var fallbackAtlas = null;
@@ -6014,32 +6028,47 @@
 
           var zipRes = await fetch(zipUrl);
           if (mySeq !== sceneLoadSeq) return;
+          if (!zipRes.ok) {
+            /* Some scenes pack layers into layers.zip instead of bundle.zip. */
+            var layersZipRes = await fetch(sceneAssetBase + 'layers.zip');
+            if (mySeq !== sceneLoadSeq) return;
+            if (layersZipRes.ok) {
+              zipRes = layersZipRes;
+            }
+          }
           if (zipRes.ok) {
             var entries = await unzipBundle(await zipRes.arrayBuffer());
             if (mySeq !== sceneLoadSeq) return;
             var keys = Object.keys(entries);
             var atlasKey = null;
             var atlasSize = -1;
+            var pngByBaseLower = {};
             for (var i = 0; i < keys.length; i++) {
               var k = keys[i];
               var baseName = k.slice(k.lastIndexOf('/') + 1);
               if (!/\.png$/i.test(baseName)) continue;
+              pngByBaseLower[baseName.toLowerCase()] = k;
               if (baseName === 'bundle.png') {
                 atlasKey = k;
-                break;
+                continue;
               }
-              if (/^bundle.*\.png$/i.test(baseName)) {
-                if (!atlasKey || !/^bundle.*\.png$/i.test(atlasKey.slice(atlasKey.lastIndexOf('/') + 1)) || entries[k].length > atlasSize) {
+              if (atlasKey && atlasKey.slice(atlasKey.lastIndexOf('/') + 1) === 'bundle.png') {
+                continue;
+              }
+              if (/^(bundle|layers).*\.png$/i.test(baseName)) {
+                if (!atlasKey || !/^(bundle|layers).*\.png$/i.test(atlasKey.slice(atlasKey.lastIndexOf('/') + 1)) || entries[k].length > atlasSize) {
                   atlasKey = k;
                   atlasSize = entries[k].length;
                 }
-              } else if (!atlasKey || (!/^bundle.*\.png$/i.test(atlasKey.slice(atlasKey.lastIndexOf('/') + 1)) && entries[k].length > atlasSize)) {
+              } else if (!atlasKey || (!/^(bundle|layers).*\.png$/i.test(atlasKey.slice(atlasKey.lastIndexOf('/') + 1)) && entries[k].length > atlasSize)) {
                 atlasKey = k;
                 atlasSize = entries[k].length;
               }
             }
             if (atlasKey) {
-              window.__popcAtlas = await decodePng(entries[atlasKey]);
+              var mainAtlasImg = await decodePng(entries[atlasKey]);
+              if (mySeq !== sceneLoadSeq) return;
+              window.__popcAtlas = mainAtlasImg;
             }
             for (var j = 0; j < keys.length; j++) {
               var k2 = keys[j];
@@ -6047,12 +6076,27 @@
               var raw = entries[k2];
               if (baseName2 === 'bitmap_hits.gaf' && raw.length > 10) {
                 hitPayload = await decodeGafBytes(raw);
-                if (hitPayload) loadedGafs.add('bitmap_hits.gaf');
+                if (mySeq !== sceneLoadSeq) return;
+                if (hitPayload) {
+                  loadedGafs.add('bitmap_hits.gaf');
+                  var hitPngKey = pngByBaseLower['bitmap_hits.png'];
+                  if (hitPngKey && hitPngKey !== atlasKey) {
+                    hitAtlas = await decodePng(entries[hitPngKey]);
+                    if (mySeq !== sceneLoadSeq) return;
+                  }
+                }
               } else if (Object.prototype.hasOwnProperty.call(LAYER_SLOTS, baseName2) && raw.length > 10) {
                 var payload = await decodeGafBytes(raw);
+                if (mySeq !== sceneLoadSeq) return;
                 if (payload) {
                   uploadGafSlot(baseName2, payload);
                   loadedGafs.add(baseName2);
+                  var perLayerPngKey = pngByBaseLower[baseName2.replace(/\.gaf$/i, '.png').toLowerCase()];
+                  if (perLayerPngKey && perLayerPngKey !== atlasKey) {
+                    var bundledLayerImg = await decodePng(entries[perLayerPngKey]);
+                    if (mySeq !== sceneLoadSeq) return;
+                    window.__popcLayerAtlases[LAYER_SLOTS[baseName2]] = bundledLayerImg;
+                  }
                 }
               }
             }
@@ -6072,13 +6116,15 @@
               var subKeys = Object.keys(subEntries);
               var gafBytes = null;
               var pngBytes = null;
+              var pngSize = -1;
               for (var si = 0; si < subKeys.length; si++) {
                 var sk = subKeys[si];
                 var sBase = sk.slice(sk.lastIndexOf('/') + 1);
-                if (sBase === item.gafName || (!gafBytes && sBase.endsWith('.gaf'))) {
+                if (sBase === item.gafName || (!gafBytes && /\.gaf$/i.test(sBase))) {
                   gafBytes = subEntries[sk];
-                } else if (!pngBytes && sBase.endsWith('.png')) {
+                } else if (/\.png$/i.test(sBase) && subEntries[sk].length > pngSize) {
                   pngBytes = subEntries[sk];
+                  pngSize = subEntries[sk].length;
                 }
               }
               if (gafBytes && gafBytes.length > 10) {
@@ -6087,16 +6133,27 @@
                 if (item.gafName === 'bitmap_hits.gaf') {
                   hitPayload = subPayload;
                   loadedGafs.add('bitmap_hits.gaf');
-                  if (pngBytes) hitAtlas = await decodePng(pngBytes);
+                  if (pngBytes) {
+                    var decodedHitAtlas = await decodePng(pngBytes);
+                    if (mySeq !== sceneLoadSeq) return;
+                    hitAtlas = decodedHitAtlas;
+                  }
                 } else {
                   uploadGafSlot(item.gafName, subPayload);
                   loadedGafs.add(item.gafName);
-                  if (!window.__popcAtlas && pngBytes) {
-                    var prio = (item.gafName === 'interactive.gaf') ? 3
-                      : (item.gafName === 'background.gaf' ? 2 : 1);
-                    if (prio > fallbackAtlasPrio) {
-                      fallbackAtlas = await decodePng(pngBytes);
-                      fallbackAtlasPrio = prio;
+                  if (pngBytes) {
+                    var layerImg = await decodePng(pngBytes);
+                    if (mySeq !== sceneLoadSeq) return;
+                    if (Object.prototype.hasOwnProperty.call(LAYER_SLOTS, item.gafName)) {
+                      window.__popcLayerAtlases[LAYER_SLOTS[item.gafName]] = layerImg;
+                    }
+                    if (!window.__popcAtlas) {
+                      var prio = (item.gafName === 'interactive.gaf') ? 3
+                        : (item.gafName === 'background.gaf' ? 2 : 1);
+                      if (prio > fallbackAtlasPrio) {
+                        fallbackAtlas = layerImg;
+                        fallbackAtlasPrio = prio;
+                      }
                     }
                   }
                 }
@@ -8055,8 +8112,16 @@
       window.addEventListener('keydown', function (e) {
         unlockAudio();
         var tag = document.activeElement ? document.activeElement.tagName : '';
-        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        if (e.keyCode !== 27 && (tag === 'INPUT' || tag === 'TEXTAREA')) return;
         if (e.keyCode === 27) {
+          if ((tag === 'INPUT' || tag === 'TEXTAREA') && typeof document.activeElement.blur === 'function') {
+            document.activeElement.blur();
+          }
+          if (mapInfoOverlay && mapInfoOverlay.classList.contains('is-open')) {
+            window.popcPlaySfx('effects/ui_close_cancel.mp3', 0.65);
+            mapInfoOverlay.classList.remove('is-open');
+            return;
+          }
           if (awardModalEl && awardModalEl.style.display && awardModalEl.style.display !== 'none') {
             window.popcPlaySfx('effects/ui_close_cancel.mp3', 0.65);
             closeAwardModal();
@@ -8652,7 +8717,7 @@
         };
       })();
 
-      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261216j'; } })]).then(function (results) {
+      Promise.all([configReady, PoppyTroppyWasm({ locateFile: function (p) { return p + '?v=20261216k'; } })]).then(function (results) {
         mod = results[1];
         cInit = mod.cwrap('popc_init', 'number', ['number', 'number']);
         cResize = mod.cwrap('popc_resize', null, ['number', 'number']);

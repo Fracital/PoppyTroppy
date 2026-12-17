@@ -401,12 +401,13 @@ EM_JS(void, js_begin_frame, (int w, int h), {
     ctx.fillRect(0, 0, w, h);
 });
 
-EM_JS(void, js_draw_gaf_sprite, (float a, float b, float c, float d, float tx, float ty,
+EM_JS(void, js_draw_gaf_sprite, (int layer_slot,
+                                 float a, float b, float c, float d, float tx, float ty,
                                  float alpha, float sx, float sy, float sw, float sh,
                                  float px, float py, float elem_scale, int is_rotated), {
     if (typeof window === 'undefined') return;
     var ctx = window.__popcCtx;
-    var atlas = window.__popcAtlas;
+    var atlas = (window.__popcLayerAtlases && window.__popcLayerAtlases[layer_slot]) || window.__popcAtlas;
     if (!ctx || !atlas || sw <= 0 || sh <= 0) return;
 
     var inv = (elem_scale > 0.0001) ? (1.0 / elem_scale) : 1.0;
@@ -941,8 +942,11 @@ static bool parse_door_target(const char *raw, char *out_island, size_t island_c
                               char *out_scene, size_t scene_cap) {
     if (!raw || !raw[0]) return false;
 
-    /* adScene placeholder doors ("dest") return to the previous scene or open the Map. */
-    if (ascii_ieq_cstr(raw, "dest")) {
+    /* adScene placeholder doors ("dest", "previousScene", "return") return to previous scene or Map. */
+    if (ascii_ieq_cstr(raw, "dest") ||
+        ascii_ieq_cstr(raw, "previous") ||
+        ascii_ieq_cstr(raw, "previousScene") ||
+        ascii_ieq_cstr(raw, "return")) {
         if (g.prev_island[0] && g.prev_scene_name[0] &&
             (!ascii_ieq_cstr(g.prev_island, g.island) ||
              !ascii_ieq_cstr(g.prev_scene_name, g.scene_name))) {
@@ -991,8 +995,14 @@ static bool parse_door_target(const char *raw, char *out_island, size_t island_c
         lens[1] == 6 && memcmp(parts[1], "scenes", 6) == 0) {
         isl = parts[2];
         isl_len = lens[2];
-        scn = parts[3];
-        scn_len = lens[3];
+        if (count >= 5 && lens[count - 1] > 0 &&
+            parts[count - 1][0] >= 'A' && parts[count - 1][0] <= 'Z') {
+            scn = parts[count - 2];
+            scn_len = lens[count - 2];
+        } else {
+            scn = parts[3];
+            scn_len = lens[3];
+        }
     } else if (count == 2) {
         isl = parts[0];
         isl_len = lens[0];
@@ -2377,6 +2387,23 @@ static void build_scene_doors(void) {
             V->target_island, sizeof(V->target_island),
             V->target_scene, sizeof(V->target_scene)
         );
+        if (!V->has_target &&
+            (ascii_starts_with_ci_cstr(V->id, "exit") ||
+             ascii_starts_with_ci_cstr(V->id, "doorExit") ||
+             ascii_starts_with_ci_cstr(V->id, "return") ||
+             ascii_ieq_cstr(V->label, "EXIT"))) {
+            /* Unresolved exit doors fall back to previous scene or Map so rooms stay escapable. */
+            if (g.prev_island[0] && g.prev_scene_name[0] &&
+                (!ascii_ieq_cstr(g.prev_island, g.island) ||
+                 !ascii_ieq_cstr(g.prev_scene_name, g.scene_name))) {
+                snprintf(V->target_island, sizeof(V->target_island), "%s", g.prev_island);
+                snprintf(V->target_scene, sizeof(V->target_scene), "%s", g.prev_scene_name);
+            } else {
+                snprintf(V->target_island, sizeof(V->target_island), "map");
+                snprintf(V->target_scene, sizeof(V->target_scene), "map");
+            }
+            V->has_target = true;
+        }
         V->is_map_exit = (V->has_target && ascii_ieq_cstr(V->target_island, "map"));
 
         if (fabsf(D->x) >= 1.0f || fabsf(D->y) >= 1.0f) {
@@ -2419,6 +2446,10 @@ static void build_scene_doors(void) {
 }
 
 static void apply_trigger_aabb_to_door(popc_door_view_t *V, const PopGafTrigger *T) {
+    float sl = g.scene.bounds.left;
+    float sr = g.scene.bounds.right;
+    float st = g.scene.bounds.top;
+    float sb = g.scene.bounds.bottom;
     float l = T->left;
     float r = T->right;
     float t = T->top;
@@ -2431,6 +2462,28 @@ static void apply_trigger_aabb_to_door(popc_door_view_t *V, const PopGafTrigger 
     if (b - t < 110.0f) {
         t = b - 110.0f;
     }
+    if (sr - sl > 88.0f) {
+        if (l < sl) {
+            r += (sl - l);
+            l = sl;
+        }
+        if (r > sr) {
+            l -= (r - sr);
+            r = sr;
+            if (l < sl) l = sl;
+        }
+    }
+    if (sb - st > 110.0f) {
+        if (t < st) {
+            b += (st - t);
+            t = st;
+        }
+        if (b > sb) {
+            t -= (b - sb);
+            b = sb;
+            if (t < st) t = st;
+        }
+    }
     V->left = l;
     V->right = r;
     V->top = t;
@@ -2438,6 +2491,62 @@ static void apply_trigger_aabb_to_door(popc_door_view_t *V, const PopGafTrigger 
     V->x = (l + r) * 0.5f;
     V->y = b;
     V->has_bounds = true;
+}
+
+/* Guarantee every doors.xml door unmatched by a GAF trigger has a reachable hitbox inside scene bounds. */
+static void finalize_unmatched_doors(void) {
+    float left = g.scene.bounds.left;
+    float right = g.scene.bounds.right;
+    float top = g.scene.bounds.top;
+    float bottom = g.scene.bounds.bottom;
+    float min_x = (right - left > 128.0f) ? (left + 64.0f) : ((left + right) * 0.5f);
+    float max_x = (right - left > 128.0f) ? (right - 64.0f) : ((left + right) * 0.5f);
+    float floor_y = clampf(g.scene_floor_y, top + 120.0f, bottom - 8.0f);
+
+    int unmatched_idx = 0;
+    for (size_t i = 0; i < g.door_count; i++) {
+        popc_door_view_t *V = &g.doors[i];
+        if (!V->has_target || V->has_bounds) continue;
+
+        float dx = clampf(V->x, min_x, max_x);
+        if (fabsf(V->x - left) < 1.0f || fabsf(V->x - right) < 1.0f) {
+            dx = (unmatched_idx % 2 == 0) ? (min_x + 46.0f) : (max_x - 46.0f);
+            dx = clampf(dx, min_x, max_x);
+        }
+        /* Avoid stacking multiple unmatched doors on top of each other. */
+        for (size_t j = 0; j < i; j++) {
+            const popc_door_view_t *E = &g.doors[j];
+            if (!E->has_target || !E->has_bounds) continue;
+            if (fabsf(dx - E->x) < 72.0f && fabsf(floor_y - E->y) < 96.0f) {
+                float alt = (dx + 110.0f <= max_x) ? (dx + 110.0f) : (dx - 110.0f);
+                dx = clampf(alt, min_x, max_x);
+            }
+        }
+
+        float dy = floor_y;
+        float land_y = 0.0f;
+        if (g.hit_mask && find_platform_below(dx, top + 64.0f, bottom, &land_y)) {
+            dy = clampf(land_y, top + 120.0f, bottom - 8.0f);
+        }
+
+        float l = dx - 44.0f;
+        float r = dx + 44.0f;
+        float t = dy - 110.0f;
+        float b = dy + 12.0f;
+        if (l < left) { r += (left - l); l = left; }
+        if (r > right) { l -= (r - right); r = right; if (l < left) l = left; }
+        if (t < top) { b += (top - t); t = top; }
+        if (b > bottom) { t -= (b - bottom); b = bottom; if (t < top) t = top; }
+
+        V->left = l;
+        V->right = r;
+        V->top = t;
+        V->bottom = b;
+        V->x = (l + r) * 0.5f;
+        V->y = b;
+        V->has_bounds = true;
+        unmatched_idx++;
+    }
 }
 
 static void sync_doors_from_gaf_triggers(const PopGafScene *S) {
@@ -2627,6 +2736,7 @@ static void draw_gaf_layer(int slot, float cam_x, float cam_y, float rate) {
         }
 
         js_draw_gaf_sprite(
+            slot,
             p->a, p->b, p->c, p->d,
             tx - eff_cam_x, ty - eff_cam_y,
             p->alpha,
@@ -3153,6 +3263,7 @@ int popc_load_gaf_layer(int layer_slot, const uint8_t *payload, int payload_len)
 EMSCRIPTEN_KEEPALIVE
 void popc_scene_ready(void) {
     if (!g.scene_loaded) return;
+    finalize_unmatched_doors();
     g.screen = POP_SCREEN_WORLD;
     g.active_modal = 0;
     g.menu_tray_open = false;
@@ -3642,11 +3753,42 @@ void popc_mp_peer_update(int peer_id, const char *name, float x, float y,
 
 EMSCRIPTEN_KEEPALIVE
 void popc_key(int key_code, int down) {
-    if (g.screen != POP_SCREEN_WORLD || g.active_modal != 0) {
-        if (down && key_code == 27 && g.active_modal != 0) {
-            g.active_modal = 0;
+    if (g.screen == POP_SCREEN_LOGIN) {
+        if (down && key_code == 27) {
+            g.screen = g.login_return_screen;
             sync_ui_dom();
         }
+        return;
+    }
+
+    if (g.screen != POP_SCREEN_WORLD) {
+        return;
+    }
+
+    if (down && key_code == 27) {
+        if (g.active_modal != 0) {
+            g.active_modal = 0;
+            sync_ui_dom();
+        } else if (g.dialog.active) {
+            dialog_close();
+        } else if (g.menu_tray_open) {
+            g.menu_tray_open = false;
+            sync_ui_dom();
+        }
+        return;
+    }
+
+    if (down && key_code == 77) {
+        if (g.dialog.active) {
+            dialog_close();
+        }
+        g.menu_tray_open = false;
+        g.active_modal = (g.active_modal == 1) ? 0 : 1;
+        sync_ui_dom();
+        return;
+    }
+
+    if (g.active_modal != 0) {
         return;
     }
 
@@ -3655,8 +3797,6 @@ void popc_key(int key_code, int down) {
             if (key_code == 32 || key_code == 13) {
                 dialog_advance();
                 push_word_balloon_to_dom(g.render.camera_x, g.render.camera_y);
-            } else if (key_code == 27) {
-                dialog_close();
             }
         }
         return;
@@ -3736,7 +3876,7 @@ void popc_pointer(float canvas_x, float canvas_y, int event_type) {
     if (g.hovered_item < 0) {
         for (size_t i = 0; i < g.door_count; i++) {
             const popc_door_view_t *D = &g.doors[i];
-            if (door_contains_point(D, world_x, world_y)) {
+            if (D->has_target && door_contains_point(D, world_x, world_y)) {
                 g.hovered_door = (int)i;
                 break;
             }
@@ -4317,6 +4457,7 @@ void popc_frame(double raw_dt) {
     g.nearest_door = -1;
     float best_dist = 92.0f;
     for (size_t i = 0; i < g.door_count; i++) {
+        if (!g.doors[i].has_target) continue;
         float dist = door_dist_to_player(&g.doors[i], g.render.player_x, g.render.player_y);
         if (dist < best_dist) {
             best_dist = dist;
