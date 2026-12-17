@@ -1749,6 +1749,10 @@ static bool has_event(const char *ev) {
 
 static bool is_npc_visible(const pop_npc_t *N) {
     if (!N) return false;
+    /* Skip Flash runtime friend-list placeholder slots (npc_friend, npc_friend_bitmap). */
+    if (N->id.len >= 10 && strncmp(N->id.data, "npc_friend", 10) == 0) {
+        return false;
+    }
     if (N->event.len > 0) {
         char ev[64];
         copy_pop_str(N->event, ev, sizeof(ev));

@@ -475,8 +475,9 @@ static bool should_skip_named_part(const char *name) {
     }
     base[len] = '\0';
 
-    /* Skip Flash registration crosshairs (pupilGuide, *Guide) and hit/bounds helpers. */
+    /* Skip Flash registration crosshairs (pupilGuide, *Guide) and hit/click/bounds helpers. */
     if (ascii_ends_with_ci(name, "guide") || ascii_ends_with_ci(base, "guide")) return true;
+    if (ascii_ends_with_ci(name, "click") || ascii_ends_with_ci(base, "click")) return true;
     if (ascii_ieq(base, "hit") || ascii_ieq(base, "bounds") || ascii_ieq(name, "target")) {
         return true;
     }

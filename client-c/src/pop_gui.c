@@ -639,6 +639,7 @@ typedef struct {
     char item_id[32];
     char title[128];
     cairo_surface_t *card_art;
+    cairo_surface_t *popup_atlas;
 } pop_gui_award_popup_t;
 
 typedef enum {
@@ -814,6 +815,10 @@ static void close_award_popup(pop_gui_app_t *app) {
         cairo_surface_destroy(app->award.card_art);
         app->award.card_art = NULL;
     }
+    if (app->award.popup_atlas) {
+        cairo_surface_destroy(app->award.popup_atlas);
+        app->award.popup_atlas = NULL;
+    }
     app->award.active = false;
     app->award.item_id[0] = '\0';
     app->award.title[0] = '\0';
@@ -852,6 +857,15 @@ static void open_award_popup(pop_gui_app_t *app, const char *item_id, const char
                          app->assets_dir, app->award.item_id);
         if (n > 0 && (size_t)n < sizeof(zip_path)) {
             app->award.card_art = load_zip_png_surface(zip_path);
+        }
+    }
+    {
+        char popup_zip[POP_GUI_PATH_MAX + 128];
+        int pn = snprintf(popup_zip, sizeof(popup_zip),
+                          "%s/resources/assets/ui/awardItems/awardItemsPopup.zip",
+                          app->assets_dir);
+        if (pn > 0 && (size_t)pn < sizeof(popup_zip)) {
+            app->award.popup_atlas = load_zip_png_surface(popup_zip);
         }
     }
     app->award.active = true;
@@ -1894,6 +1908,10 @@ static bool build_hit_mask_from_gaf(pop_gui_app_t *app,
         if (el->w <= 0.0f || el->h <= 0.0f || p->alpha <= 0.001f) {
             continue;
         }
+        double det = (double)p->a * (double)p->d - (double)p->b * (double)p->c;
+        if (fabs(det) < 1e-6) {
+            continue;
+        }
         double inv = (el->scale > 0.0001f) ? (1.0 / (double)el->scale) : 1.0;
 
         cairo_save(hcr);
@@ -2121,6 +2139,12 @@ static bool gui_load_scene(pop_gui_app_t *app, const char *island, const char *s
         stop_scene_music(app);
     }
 
+    /* Clamp player spawn inside scene bounds (bounds.bottom is baseGround). */
+    if (app->scene.bounds.bottom > app->scene.bounds.top + 80.0f &&
+        app->scene.player_spawn_y > app->scene.bounds.bottom) {
+        app->scene.player_spawn_y = app->scene.bounds.bottom;
+    }
+
     /* Derive floor Y from spawn (or bounds bottom if spawn is unset). */
     app->floor_y = app->scene.player_spawn_y;
     if (app->floor_y <= app->scene.bounds.top + 40.0f) {
@@ -2247,6 +2271,10 @@ static bool parse_scene_spec(const char *spec, char *island, size_t icap,
 
 static bool npc_is_visible(const pop_gui_app_t *app, size_t idx) {
     const pop_npc_t *n = &app->scene.npcs[idx];
+    /* Skip Flash runtime friend-list placeholder slots (npc_friend, npc_friend_bitmap). */
+    if (n->id.len >= 10 && strncmp(n->id.data, "npc_friend", 10) == 0) {
+        return false;
+    }
     if (n->event.len == 0) {
         return true;
     }
@@ -2697,13 +2725,18 @@ static void draw_gaf_layer(cairo_t *cr, const pop_gui_app_t *app,
             alpha = 1.0;
         }
 
+        double det = (double)p->a * (double)p->d - (double)p->b * (double)p->c;
+        if (fabs(det) < 1e-6) {
+            continue;
+        }
+
         double inv = (el->scale > 0.0001f) ? (1.0 / (double)el->scale) : 1.0;
         float tx = p->tx;
         float ty = p->ty;
         float phase = (float)(p->object_id & 0xFFu) * 0.73f + (float)i * 0.41f;
 
         if (L->is_clouds) {
-            float sprite_w = (float)(el->w * inv);
+            float sprite_w = (float)((el->is_rotated ? el->h : el->w) * inv) * fabsf(p->a);
             if (sprite_w < 900.0f) {
                 float speed = 10.0f + (float)(i % 3u) * 4.5f;
                 float rel = (tx - (app->scene.bounds.left - 250.0f)) +
@@ -2784,6 +2817,13 @@ static void draw_movieclip_npc(cairo_t *cr, const pop_movieclip_npc_t *mc,
     cairo_restore(cr);
 
     const PopGafScene *S = &mc->gaf;
+    /* Align feet/bottom to screen_y and flip around the visual horizontal center. */
+    double align_x = (S->root_rect_w > 0.0f)
+                         ? (double)(S->root_rect_x + S->root_rect_w * 0.5f)
+                         : 0.0;
+    double align_y = (S->root_rect_h > 0.0f)
+                         ? (double)(S->root_rect_y + S->root_rect_h)
+                         : 0.0;
     for (size_t i = 0; i < S->placement_count; i++) {
         const PopGafPlacement *p = &S->placements[i];
         if (p->element_index < 0 || (size_t)p->element_index >= S->element_count) {
@@ -2800,6 +2840,10 @@ static void draw_movieclip_npc(cairo_t *cr, const pop_movieclip_npc_t *mc,
         if (alpha > 1.0) {
             alpha = 1.0;
         }
+        double det = (double)p->a * (double)p->d - (double)p->b * (double)p->c;
+        if (fabs(det) < 1e-6) {
+            continue;
+        }
 
         double inv = (el->scale > 0.0001f) ? (1.0 / (double)el->scale) : 1.0;
 
@@ -2808,6 +2852,7 @@ static void draw_movieclip_npc(cairo_t *cr, const pop_movieclip_npc_t *mc,
         if (facing_left) {
             cairo_scale(cr, -1.0, 1.0);
         }
+        cairo_translate(cr, -align_x, -align_y);
         cairo_matrix_t m;
         cairo_matrix_init(&m,
                           (double)p->a, (double)p->b,
@@ -2955,6 +3000,10 @@ static void draw_avatar(cairo_t *cr, pop_gui_app_t *app,
             }
             if (alpha > 1.0) {
                 alpha = 1.0;
+            }
+            double det = (double)p->a * (double)p->d - (double)p->b * (double)p->c;
+            if (fabs(det) < 1e-6) {
+                continue;
             }
             double inv = (el->scale > 0.0001f) ? (1.0 / (double)el->scale) : 1.0;
 
@@ -3148,9 +3197,10 @@ static void draw_word_balloon(cairo_t *cr, pop_gui_app_t *app,
         double bh = total_btn_h + pad_y * 2.0;
         double bx = anchor_x - bw * 0.5;
         double by = anchor_y - bh - 18.0;
+        double min_by = (app->toast_timer > 0.0 && app->toast[0]) ? 48.0 : 24.0;
         if (bx < 20.0) bx = 20.0;
         if (bx + bw > (double)POP_WIN_W - 20.0) bx = (double)POP_WIN_W - 20.0 - bw;
-        if (by < 24.0) by = 24.0;
+        if (by < min_by) by = min_by;
         if (by + bh > (double)POP_WIN_H - 44.0) by = (double)POP_WIN_H - 44.0 - bh;
 
         double tail_tip_x = anchor_x;
@@ -3243,9 +3293,10 @@ static void draw_word_balloon(cairo_t *cr, pop_gui_app_t *app,
 
     double bx = anchor_x - bw * 0.5;
     double by = anchor_y - bh - 18.0;
+    double min_by = (app->toast_timer > 0.0 && app->toast[0]) ? 48.0 : 24.0;
     if (bx < 20.0) bx = 20.0;
     if (bx + bw > (double)POP_WIN_W - 20.0) bx = (double)POP_WIN_W - 20.0 - bw;
-    if (by < 24.0) by = 24.0;
+    if (by < min_by) by = min_by;
     if (by + bh > (double)POP_WIN_H - 44.0) by = (double)POP_WIN_H - 44.0 - bh;
 
     double tail_tip_x = anchor_x;
@@ -3436,28 +3487,80 @@ static void draw_island_map_overlay(cairo_t *cr, pop_gui_app_t *app) {
 
 typedef struct {
     double card_x, card_y, card_w, card_h;
+    double pill_x, pill_y, pill_w, pill_h;
+    double frame_x, frame_y, frame_w, frame_h;
+    double chest_x, chest_y, chest_w, chest_h;
+    double beam_x, beam_y, beam_w, beam_h;
     double cost_x, cost_y, cost_w, cost_h;
     double ok_x, ok_y, ok_w, ok_h;
 } pop_award_layout_t;
 
 static void compute_award_layout(pop_award_layout_t *L) {
-    L->card_w = 440.0;
-    L->card_h = 430.0;
-    L->card_x = ((double)POP_WIN_W - L->card_w) * 0.5;
+    double cx = (double)POP_WIN_W * 0.5;
+
+    L->card_w = 500.0;
+    L->card_h = 568.0;
+    L->card_x = cx - L->card_w * 0.5;
     L->card_y = ((double)POP_WIN_H - L->card_h) * 0.5;
 
-    double btn_y = L->card_y + L->card_h - 78.0;
+    /* White rounded title pill at top of the award assembly. */
+    L->pill_w = 340.0;
+    L->pill_h = 56.0;
+    L->pill_x = cx - L->pill_w * 0.5;
+    L->pill_y = L->card_y + 26.0;
+
+    /* Floating blue item card frame inside the golden light beam. */
+    L->frame_w = 224.0;
+    L->frame_h = 192.0;
+    L->frame_x = cx - L->frame_w * 0.5;
+    L->frame_y = L->pill_y + L->pill_h + 18.0;
+
+    /* Open wooden treasure chest base below the floating card. */
+    L->chest_w = 252.0;
+    L->chest_h = 145.0;
+    L->chest_x = cx - L->chest_w * 0.5;
+    L->chest_y = L->frame_y + L->frame_h + 26.0;
+
+    /* Golden upward light beam rising from the open chest mouth behind the card. */
+    L->beam_w = 460.0;
+    L->beam_h = (L->chest_y + L->chest_h * (62.0 / 138.0)) - (L->frame_y - 12.0);
+    L->beam_x = cx - L->beam_w * 0.5;
+    L->beam_y = L->frame_y - 12.0;
+
+    /* Action buttons centered directly beneath the treasure chest. */
+    double btn_y = L->chest_y + L->chest_h + 18.0;
     double btn_h = 44.0;
-    double gap = 16.0;
-    L->cost_w = 188.0;
+    double gap = 18.0;
+    L->cost_w = 192.0;
     L->cost_h = btn_h;
     L->ok_w = 132.0;
     L->ok_h = btn_h;
     double total_w = L->cost_w + gap + L->ok_w;
-    L->cost_x = L->card_x + (L->card_w - total_w) * 0.5;
+    L->cost_x = cx - total_w * 0.5;
     L->cost_y = btn_y;
     L->ok_x = L->cost_x + L->cost_w + gap;
     L->ok_y = btn_y;
+}
+
+static void blit_atlas_rect(cairo_t *cr, cairo_surface_t *atlas,
+                            double sx, double sy, double sw, double sh,
+                            double dx, double dy, double dw, double dh,
+                            double alpha) {
+    if (!atlas || sw <= 0.0 || sh <= 0.0 || dw <= 0.0 || dh <= 0.0) {
+        return;
+    }
+    cairo_save(cr);
+    cairo_rectangle(cr, dx, dy, dw, dh);
+    cairo_clip(cr);
+    cairo_translate(cr, dx, dy);
+    cairo_scale(cr, dw / sw, dh / sh);
+    cairo_set_source_surface(cr, atlas, -sx, -sy);
+    if (alpha >= 0.999) {
+        cairo_paint(cr);
+    } else {
+        cairo_paint_with_alpha(cr, alpha);
+    }
+    cairo_restore(cr);
 }
 
 static void draw_award_item_overlay(cairo_t *cr, const pop_gui_app_t *app) {
@@ -3472,77 +3575,166 @@ static void draw_award_item_overlay(cairo_t *cr, const pop_gui_app_t *app) {
     pop_award_layout_t L;
     compute_award_layout(&L);
 
-    /* Drop shadow. */
-    draw_rounded_rect(cr, L.card_x + 6.0, L.card_y + 8.0, L.card_w, L.card_h, 22.0);
-    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.36);
-    cairo_fill(cr);
+    cairo_surface_t *atlas = app->award.popup_atlas;
+    double cx = (double)POP_WIN_W * 0.5;
 
-    /* Outer Poptropica blue award card frame. */
-    cairo_pattern_t *bg = cairo_pattern_create_linear(L.card_x, L.card_y,
-                                                      L.card_x, L.card_y + L.card_h);
-    cairo_pattern_add_color_stop_rgb(bg, 0.0, 0.20, 0.57, 0.96);
-    cairo_pattern_add_color_stop_rgb(bg, 1.0, 0.09, 0.34, 0.72);
-    draw_rounded_rect(cr, L.card_x, L.card_y, L.card_w, L.card_h, 22.0);
-    cairo_set_source(cr, bg);
-    cairo_fill_preserve(cr);
-    cairo_pattern_destroy(bg);
-    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-    cairo_set_line_width(cr, 4.0);
-    cairo_stroke(cr);
+    /*
+     * Sprite rects inside awardItemsPopup.png (512x512):
+     *   Open wooden chest base: (1, 1, 240, 138)
+     *     - Dark chest interior: (1, 1, 240, 57)
+     *     - Front wooden rim + blue ribbon + gold trim: (1, 58, 240, 81)
+     *   Golden upward light beam: (1, 141, 293, 92)
+     *   Blue rounded item card frame: (296, 101, 154, 132)
+     *   Blue star corner badge: (452, 101, 48, 45)
+     *   Yellow sparkle star: (243, 101, 38, 36)
+     *   White rounded title pill: (297, 235, 138, 69)
+     */
+    if (atlas) {
+        /* 1. Soft radial golden glow behind the floating card and beam. */
+        double glow_cy = L.frame_y + L.frame_h * 0.55;
+        cairo_pattern_t *glow = cairo_pattern_create_radial(
+            cx, glow_cy, 24.0, cx, glow_cy, 240.0);
+        cairo_pattern_add_color_stop_rgba(glow, 0.0, 1.0, 0.95, 0.55, 0.42);
+        cairo_pattern_add_color_stop_rgba(glow, 0.6, 1.0, 0.88, 0.35, 0.14);
+        cairo_pattern_add_color_stop_rgba(glow, 1.0, 1.0, 0.85, 0.25, 0.0);
+        cairo_set_source(cr, glow);
+        cairo_arc(cr, cx, glow_cy, 240.0, 0.0, 2.0 * POP_GUI_PI);
+        cairo_fill(cr);
+        cairo_pattern_destroy(glow);
 
-    draw_rounded_rect(cr, L.card_x + 3.0, L.card_y + 3.0, L.card_w - 6.0, L.card_h - 6.0, 19.0);
-    cairo_set_source_rgba(cr, 0.05, 0.16, 0.36, 0.65);
-    cairo_set_line_width(cr, 1.5);
-    cairo_stroke(cr);
+        /* 2. Ground shadow beneath the treasure chest. */
+        cairo_save(cr);
+        cairo_translate(cr, cx, L.chest_y + L.chest_h - 4.0);
+        cairo_scale(cr, 1.0, 0.18);
+        cairo_arc(cr, 0.0, 0.0, L.chest_w * 0.56, 0.0, 2.0 * POP_GUI_PI);
+        cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.45);
+        cairo_fill(cr);
+        cairo_restore(cr);
 
-    /* Header banner text: "YOU GOT: ADVENTURER OUTFIT!" */
-    char heading[192];
-    snprintf(heading, sizeof(heading), "YOU GOT: %s!", app->award.title);
+        /* 3. Open chest dark interior behind the golden light beam. */
+        double split_ratio = 57.0 / 138.0;
+        double top_h = L.chest_h * split_ratio;
+        double bot_h = L.chest_h - top_h;
+        blit_atlas_rect(cr, atlas,
+                        1.0, 1.0, 240.0, 57.0,
+                        L.chest_x, L.chest_y, L.chest_w, top_h, 1.0);
+
+        /* 4. Golden upward light beam shining out of the open chest. */
+        blit_atlas_rect(cr, atlas,
+                        1.0, 141.0, 293.0, 92.0,
+                        L.beam_x, L.beam_y, L.beam_w, L.beam_h, 0.96);
+
+        /* 5. Open chest front wooden rim + blue ribbon + gold trim over beam base. */
+        blit_atlas_rect(cr, atlas,
+                        1.0, 58.0, 240.0, 81.0,
+                        L.chest_x, L.chest_y + top_h, L.chest_w, bot_h, 1.0);
+
+        /* 6. Floating sparkle stars inside the golden light beam. */
+        double pulse = 0.78 + 0.22 * sin(app->sim_elapsed * 4.0);
+        blit_atlas_rect(cr, atlas,
+                        243.0, 101.0, 38.0, 36.0,
+                        L.frame_x - 46.0, L.frame_y + 24.0, 34.0, 32.0, pulse);
+        blit_atlas_rect(cr, atlas,
+                        243.0, 101.0, 38.0, 36.0,
+                        L.frame_x + L.frame_w + 14.0, L.frame_y + 72.0, 28.0, 26.0,
+                        0.72 + 0.28 * cos(app->sim_elapsed * 3.4));
+        blit_atlas_rect(cr, atlas,
+                        243.0, 101.0, 38.0, 36.0,
+                        L.frame_x - 28.0, L.frame_y + L.frame_h - 30.0, 24.0, 23.0,
+                        0.70 + 0.30 * sin(app->sim_elapsed * 5.0 + 1.2));
+
+        /* 7. Blue rounded item card frame floating in the golden beam. */
+        draw_rounded_rect(cr, L.frame_x + 5.0, L.frame_y + 7.0,
+                          L.frame_w, L.frame_h, 20.0);
+        cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.28);
+        cairo_fill(cr);
+
+        blit_atlas_rect(cr, atlas,
+                        296.0, 101.0, 154.0, 132.0,
+                        L.frame_x, L.frame_y, L.frame_w, L.frame_h, 1.0);
+
+        /* 8. Blue star corner badge on the top-right corner of the item card. */
+        double badge_w = 66.0;
+        double badge_h = 62.0;
+        blit_atlas_rect(cr, atlas,
+                        452.0, 101.0, 48.0, 45.0,
+                        L.frame_x + L.frame_w - badge_w - 3.0,
+                        L.frame_y + 3.0,
+                        badge_w, badge_h, 1.0);
+
+        /* 9. White rounded title pill (3-slice to preserve crisp rounded corners). */
+        double cap_src = 24.0;
+        double cap_dst = cap_src * (L.pill_h / 69.0);
+        double mid_dst = L.pill_w - 2.0 * cap_dst;
+        blit_atlas_rect(cr, atlas,
+                        297.0, 235.0, cap_src, 69.0,
+                        L.pill_x, L.pill_y, cap_dst, L.pill_h, 1.0);
+        blit_atlas_rect(cr, atlas,
+                        297.0 + cap_src, 235.0, 138.0 - 2.0 * cap_src, 69.0,
+                        L.pill_x + cap_dst, L.pill_y, mid_dst, L.pill_h, 1.0);
+        blit_atlas_rect(cr, atlas,
+                        297.0 + 138.0 - cap_src, 235.0, cap_src, 69.0,
+                        L.pill_x + L.pill_w - cap_dst, L.pill_y, cap_dst, L.pill_h, 1.0);
+    } else {
+        /* Fallback frame if awardItemsPopup.zip is unavailable. */
+        cairo_pattern_t *bg = cairo_pattern_create_linear(L.frame_x, L.frame_y,
+                                                          L.frame_x, L.frame_y + L.frame_h);
+        cairo_pattern_add_color_stop_rgb(bg, 0.0, 0.20, 0.57, 0.96);
+        cairo_pattern_add_color_stop_rgb(bg, 1.0, 0.09, 0.34, 0.72);
+        draw_rounded_rect(cr, L.frame_x, L.frame_y, L.frame_w, L.frame_h, 18.0);
+        cairo_set_source(cr, bg);
+        cairo_fill_preserve(cr);
+        cairo_pattern_destroy(bg);
+        cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+        cairo_set_line_width(cr, 3.0);
+        cairo_stroke(cr);
+
+        draw_rounded_rect(cr, L.pill_x, L.pill_y, L.pill_w, L.pill_h, 16.0);
+        cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+        cairo_fill_preserve(cr);
+        cairo_set_source_rgb(cr, 0.14, 0.45, 0.86);
+        cairo_set_line_width(cr, 2.5);
+        cairo_stroke(cr);
+    }
+
+    /* Small golden eyebrow label above the white title pill. */
+    const char *eyebrow = "YOU GOT A NEW ITEM!";
+    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size(cr, 14.0);
+    cairo_text_extents_t eext;
+    cairo_text_extents(cr, eyebrow, &eext);
+    double ex = cx - eext.width * 0.5;
+    double ey = L.pill_y - 8.0;
+    cairo_set_source_rgba(cr, 0.04, 0.10, 0.22, 0.85);
+    cairo_move_to(cr, ex + 1.0, ey + 1.5);
+    cairo_show_text(cr, eyebrow);
+    cairo_set_source_rgb(cr, 1.0, 0.94, 0.44);
+    cairo_move_to(cr, ex, ey);
+    cairo_show_text(cr, eyebrow);
+
+    /* Item title centered inside the white rounded pill ("ADVENTURER OUTFIT"). */
     cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
     cairo_set_font_size(cr, 20.0);
     cairo_text_extents_t hext;
-    cairo_text_extents(cr, heading, &hext);
-    double hx = L.card_x + (L.card_w - hext.width) * 0.5;
-    double hy = L.card_y + 44.0;
-    cairo_set_source_rgba(cr, 0.04, 0.12, 0.28, 0.75);
-    cairo_move_to(cr, hx + 1.5, hy + 2.0);
-    cairo_show_text(cr, heading);
-    cairo_set_source_rgb(cr, 1.0, 0.96, 0.42);
+    cairo_text_extents(cr, app->award.title, &hext);
+    double hx = L.pill_x + (L.pill_w - hext.width) * 0.5 - hext.x_bearing;
+    double hy = L.pill_y + (L.pill_h - hext.height) * 0.5 - hext.y_bearing;
+    cairo_set_source_rgb(cr, 0.07, 0.28, 0.62);
     cairo_move_to(cr, hx, hy);
-    cairo_show_text(cr, heading);
+    cairo_show_text(cr, app->award.title);
 
-    /* Inner card display box for item3767.zip PNG art. */
-    double box_x = L.card_x + 42.0;
-    double box_y = L.card_y + 66.0;
-    double box_w = L.card_w - 84.0;
-    double box_h = 264.0;
-    cairo_pattern_t *inner = cairo_pattern_create_linear(box_x, box_y, box_x, box_y + box_h);
-    cairo_pattern_add_color_stop_rgb(inner, 0.0, 0.99, 0.97, 0.90);
-    cairo_pattern_add_color_stop_rgb(inner, 1.0, 0.93, 0.88, 0.76);
-    draw_rounded_rect(cr, box_x, box_y, box_w, box_h, 16.0);
-    cairo_set_source(cr, inner);
-    cairo_fill_preserve(cr);
-    cairo_pattern_destroy(inner);
-    cairo_set_source_rgb(cr, 0.96, 0.78, 0.24);
-    cairo_set_line_width(cr, 3.0);
-    cairo_stroke(cr);
-
-    /* Soft glow disc behind the item card artwork. */
-    double art_cx = box_x + box_w * 0.5;
-    double art_cy = box_y + box_h * 0.5;
-    cairo_arc(cr, art_cx, art_cy, 96.0, 0.0, 2.0 * POP_GUI_PI);
-    cairo_set_source_rgba(cr, 1.0, 0.92, 0.55, 0.35);
-    cairo_fill(cr);
-
+    /* Real item3767.zip Adventurer Outfit art centered inside the blue item card. */
     if (app->award.card_art) {
         int aw = cairo_image_surface_get_width(app->award.card_art);
         int ah = cairo_image_surface_get_height(app->award.card_art);
         if (aw > 0 && ah > 0) {
-            double max_w = box_w - 40.0;
-            double max_h = box_h - 28.0;
+            double art_cx = L.frame_x + L.frame_w * 0.5;
+            double art_cy = L.frame_y + L.frame_h * 0.5;
+            double max_w = L.frame_w - 36.0;
+            double max_h = L.frame_h - 24.0;
             double s = fmin(max_w / (double)aw, max_h / (double)ah);
-            if (s > 1.55) {
-                s = 1.55;
+            if (s > 1.35) {
+                s = 1.35;
             }
             double dw = (double)aw * s;
             double dh = (double)ah * s;
@@ -3618,8 +3810,8 @@ static void draw_award_item_overlay(cairo_t *cr, const pop_gui_app_t *app) {
     cairo_text_extents_t hint_ext;
     cairo_text_extents(cr, hint, &hint_ext);
     cairo_set_source_rgba(cr, 0.90, 0.95, 1.0, 0.88);
-    cairo_move_to(cr, L.card_x + (L.card_w - hint_ext.width) * 0.5,
-                  L.card_y + L.card_h - 14.0);
+    cairo_move_to(cr, cx - hint_ext.width * 0.5,
+                  L.cost_y + L.cost_h + 22.0);
     cairo_show_text(cr, hint);
 }
 
@@ -3725,6 +3917,10 @@ static void draw_scene_item_art(cairo_t *cr, const pop_scene_item_art_t *art,
             if (alpha > 1.0) {
                 alpha = 1.0;
             }
+            double det = (double)p->a * (double)p->d - (double)p->b * (double)p->c;
+            if (fabs(det) < 1e-6) {
+                continue;
+            }
             double inv = (el->scale > 0.0001f) ? (1.0 / (double)el->scale) : 1.0;
 
             cairo_save(cr);
@@ -3806,6 +4002,20 @@ static bool is_cursor_over_interactive(const pop_gui_app_t *app) {
         return false;
     }
 
+    if (app->dialog.active) {
+        if (app->dialog.showing_choices) {
+            for (size_t i = 0; i < app->dialog.choice_count; i++) {
+                const pop_gui_rect_t *r = &app->dialog.choice_rects[i];
+                if (mx >= r->x && mx <= r->x + r->w &&
+                    my >= r->y && my <= r->y + r->h) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return true;
+    }
+
     /* Top-right 3-bar HUD menu toggle button. */
     if (mx >= (double)POP_WIN_W - 56.0 && mx <= (double)POP_WIN_W - 8.0 &&
         my >= 8.0 && my <= 52.0) {
@@ -3825,20 +4035,6 @@ static bool is_cursor_over_interactive(const pop_gui_app_t *app) {
                 return true;
             }
         }
-    }
-
-    if (app->dialog.active) {
-        if (app->dialog.showing_choices) {
-            for (size_t i = 0; i < app->dialog.choice_count; i++) {
-                const pop_gui_rect_t *r = &app->dialog.choice_rects[i];
-                if (mx >= r->x && mx <= r->x + r->w &&
-                    my >= r->y && my <= r->y + r->h) {
-                    return true;
-                }
-            }
-            return false;
-        }
-        return true;
     }
 
     if (!app->scene_loaded) {
@@ -4068,7 +4264,7 @@ static void render_frame(cairo_t *cr, pop_gui_app_t *app) {
         }
     }
 
-    /* Visible NPCs (movieClip GAF NPCs + real GAF human avatars) + quest markers. */
+    /* 3. Visible NPCs (movieClip GAF NPCs + real GAF human avatars) and Player avatar. */
     for (size_t i = 0; i < app->engine.npc_count; i++) {
         if (!npc_is_visible(app, i)) {
             continue;
@@ -4091,8 +4287,41 @@ static void render_frame(cairo_t *cr, pop_gui_app_t *app) {
             draw_avatar(cr, app, sx, sy, app->engine.npcs[i].body.facing_left,
                         anim, (float)app->sim_elapsed + (float)i * 0.4f, 0.0f, look);
         }
+    }
 
-        /* Golden ! quest marker only above NPCs with an active <questMarker>. */
+    /* Player avatar. */
+    {
+        float px = app->engine.player.x - cam_x;
+        float py = app->engine.player.y - cam_y;
+        PopAnimId panim = POP_ANIM_STAND;
+        if (!app->engine.player.grounded) {
+            panim = POP_ANIM_JUMP;
+        } else if (fabsf(app->engine.player.vx) > 5.0f) {
+            panim = POP_ANIM_WALK;
+        }
+        draw_avatar(cr, app, px, py, app->engine.player.facing_left,
+                    panim, (float)app->sim_elapsed,
+                    app->spin_active ? app->spin_angle : 0.0f,
+                    &app->player_look);
+    }
+
+    /* 4. Foreground GAF layer(s) in front of characters. */
+    for (size_t i = 0; i < app->layer_count; i++) {
+        if (app->layers[i].is_front) {
+            draw_gaf_layer(cr, app, &app->layers[i], cam_x, cam_y);
+        }
+    }
+
+    /* 5. World-space markers: golden ! quest markers above foreground layers. */
+    for (size_t i = 0; i < app->engine.npc_count; i++) {
+        if (!npc_is_visible(app, i)) {
+            continue;
+        }
+        float sx = app->engine.npcs[i].body.x - cam_x;
+        float sy = app->engine.npcs[i].body.y - cam_y;
+        if (sx < -160.0f || sx > (float)POP_WIN_W + 160.0f) {
+            continue;
+        }
         bool npc_speaking = (app->dialog.active && !app->dialog.is_player &&
                              app->dialog.npc_index == i);
         if (!npc_speaking && is_npc_quest_marker_active(app, &app->scene.npcs[i])) {
@@ -4114,30 +4343,7 @@ static void render_frame(cairo_t *cr, pop_gui_app_t *app) {
         }
     }
 
-    /* Player avatar. */
-    {
-        float px = app->engine.player.x - cam_x;
-        float py = app->engine.player.y - cam_y;
-        PopAnimId panim = POP_ANIM_STAND;
-        if (!app->engine.player.grounded) {
-            panim = POP_ANIM_JUMP;
-        } else if (fabsf(app->engine.player.vx) > 5.0f) {
-            panim = POP_ANIM_WALK;
-        }
-        draw_avatar(cr, app, px, py, app->engine.player.facing_left,
-                    panim, (float)app->sim_elapsed,
-                    app->spin_active ? app->spin_angle : 0.0f,
-                    &app->player_look);
-    }
-
-    /* Pass 2: Foreground layers in front of characters. */
-    for (size_t i = 0; i < app->layer_count; i++) {
-        if (app->layers[i].is_front) {
-            draw_gaf_layer(cr, app, &app->layers[i], cam_x, cam_y);
-        }
-    }
-
-    /* Door hover / proximity labels. */
+    /* World-space markers: white/blue door hover and proximity labels. */
     for (size_t i = 0; i < app->scene.door_count; i++) {
         const pop_door_t *d = &app->scene.doors[i];
         double dx = (double)(d->x - cam_x);
@@ -4190,13 +4396,13 @@ static void render_frame(cairo_t *cr, pop_gui_app_t *app) {
         }
     }
 
-    /* Comic word balloon for active dialog. */
-    draw_word_balloon(cr, app, cam_x, cam_y);
-
-    /* Real Poptropica top-right 3-bar menu HUD. */
+    /* 6. In-game HUD (top-right 3-bar menu button and expanded vertical menu). */
     draw_poptropica_hud(cr, app);
 
-    /* Toast notification (events / pickups). */
+    /* 7. Comic word balloons and conversation choice buttons (above HUD and markers). */
+    draw_word_balloon(cr, app, cam_x, cam_y);
+
+    /* 8. Toast notification (top-left, clear of active word balloons). */
     if (app->toast_timer > 0.0 && app->toast[0]) {
         cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
         cairo_set_font_size(cr, 13.0);
@@ -4810,14 +5016,30 @@ static gboolean on_button_press(GtkWidget *widget, GdkEventButton *ev, gpointer 
         return TRUE;
     }
 
-    /* Top-right 3-bar Poptropica menu toggle button. */
+    /* 2. Active word balloon and conversation choice buttons (above HUD). */
+    if (app->dialog.active) {
+        if (app->dialog.showing_choices) {
+            for (size_t i = 0; i < app->dialog.choice_count; i++) {
+                const pop_gui_rect_t *r = &app->dialog.choice_rects[i];
+                if (ev->x >= r->x && ev->x <= r->x + r->w &&
+                    ev->y >= r->y && ev->y <= r->y + r->h) {
+                    select_dialog_choice(app, i);
+                    return TRUE;
+                }
+            }
+            return TRUE;
+        }
+        advance_dialog(app);
+        return TRUE;
+    }
+
+    /* 3. Top-right 3-bar Poptropica HUD menu toggle button and vertical menu items. */
     if (ev->x >= (double)POP_WIN_W - 56.0 && ev->x <= (double)POP_WIN_W - 8.0 &&
         ev->y >= 8.0 && ev->y <= 52.0) {
         app->menu_open = !app->menu_open;
         return TRUE;
     }
 
-    /* Vertical Poptropica menu column items. */
     if (app->menu_open) {
         double item_w = 132.0;
         double item_h = 38.0;
@@ -4835,41 +5057,27 @@ static gboolean on_button_press(GtkWidget *widget, GdkEventButton *ev, gpointer 
         app->menu_open = false;
     }
 
-    if (app->dialog.active) {
-        if (app->dialog.showing_choices) {
-            for (size_t i = 0; i < app->dialog.choice_count; i++) {
-                const pop_gui_rect_t *r = &app->dialog.choice_rects[i];
-                if (ev->x >= r->x && ev->x <= r->x + r->w &&
-                    ev->y >= r->y && ev->y <= r->y + r->h) {
-                    select_dialog_choice(app, i);
-                    return TRUE;
-                }
-            }
-            return TRUE;
-        }
-        advance_dialog(app);
-        return TRUE;
-    }
-
     float wx = (float)ev->x + app->engine.camera.x;
     float wy = (float)ev->y + app->engine.camera.y;
 
-    /* Click on collectible item. */
-    for (size_t i = 0; i < app->scene.item_count; i++) {
-        if (item_is_collected(app, i)) {
-            continue;
-        }
-        if (hypotf(wx - app->scene.items[i].x, wy - app->scene.items[i].y) < 55.0f) {
-            app->has_walk_target = true;
-            app->walk_target_x = app->scene.items[i].x;
-            app->walk_target_y = app->scene.items[i].y;
-            app->pending_action = POP_ACT_ITEM;
-            app->pending_index = i;
+    /* 4. World interactive entities in reverse draw order: doors -> NPCs -> items. */
+    for (size_t i = 0; i < app->scene.door_count; i++) {
+        float dx = app->scene.doors[i].x;
+        float dy = app->scene.doors[i].y;
+        if (hypotf(wx - dx, wy - dy) < 75.0f) {
+            if (fabsf(app->engine.player.x - dx) < 110.0f) {
+                trigger_door(app, i);
+            } else {
+                app->has_walk_target = true;
+                app->walk_target_x = dx;
+                app->walk_target_y = dy;
+                app->pending_action = POP_ACT_DOOR;
+                app->pending_index = i;
+            }
             return TRUE;
         }
     }
 
-    /* Click on NPC. */
     for (size_t i = 0; i < app->engine.npc_count; i++) {
         if (!npc_is_visible(app, i)) {
             continue;
@@ -4890,20 +5098,16 @@ static gboolean on_button_press(GtkWidget *widget, GdkEventButton *ev, gpointer 
         }
     }
 
-    /* Click on door. */
-    for (size_t i = 0; i < app->scene.door_count; i++) {
-        float dx = app->scene.doors[i].x;
-        float dy = app->scene.doors[i].y;
-        if (hypotf(wx - dx, wy - dy) < 75.0f) {
-            if (fabsf(app->engine.player.x - dx) < 110.0f) {
-                trigger_door(app, i);
-            } else {
-                app->has_walk_target = true;
-                app->walk_target_x = dx;
-                app->walk_target_y = dy;
-                app->pending_action = POP_ACT_DOOR;
-                app->pending_index = i;
-            }
+    for (size_t i = 0; i < app->scene.item_count; i++) {
+        if (item_is_collected(app, i)) {
+            continue;
+        }
+        if (hypotf(wx - app->scene.items[i].x, wy - app->scene.items[i].y) < 55.0f) {
+            app->has_walk_target = true;
+            app->walk_target_x = app->scene.items[i].x;
+            app->walk_target_y = app->scene.items[i].y;
+            app->pending_action = POP_ACT_ITEM;
+            app->pending_index = i;
             return TRUE;
         }
     }
@@ -4972,10 +5176,10 @@ static gboolean on_key_press(GtkWidget *widget, GdkEventKey *ev, gpointer user_d
         case GDK_KEY_Escape:
             if (app->award.active) {
                 close_award_popup(app);
-            } else if (app->dialog.active) {
-                app->dialog.active = false;
             } else if (app->map_open) {
                 app->map_open = false;
+            } else if (app->dialog.active) {
+                app->dialog.active = false;
             } else if (app->menu_open) {
                 app->menu_open = false;
             } else {
