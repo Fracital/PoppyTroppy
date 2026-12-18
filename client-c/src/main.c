@@ -124,12 +124,14 @@ int main(int argc, char **argv) {
         const char *assets_dir = default_assets;
         const char *initial_scene = "hub/homeHub";
         const char *screenshot_path = NULL;
+        bool scene_explicit = false;
         bool force_tui = false;
         bool no_update = false;
 
         for (int i = 1; i < argc; i++) {
             if (strcmp(argv[i], "--scene") == 0 && i + 1 < argc) {
                 initial_scene = argv[++i];
+                scene_explicit = true;
             } else if (strcmp(argv[i], "--assets") == 0 && i + 1 < argc) {
                 assets_dir = argv[++i];
             } else if (strcmp(argv[i], "--tui") == 0) {
@@ -159,9 +161,10 @@ int main(int argc, char **argv) {
 
 #ifdef POP_HAVE_GTK3
         if (!force_tui && has_gui_display()) {
-            return pop_gui_run(assets_dir, initial_scene);
+            return pop_gui_run(assets_dir, initial_scene, !scene_explicit);
         }
 #else
+        (void)scene_explicit;
         (void)force_tui;
         (void)has_gui_display;
 #endif

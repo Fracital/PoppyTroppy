@@ -610,6 +610,12 @@ typedef struct {
     double h;
 } pop_gui_rect_t;
 
+typedef enum {
+    POP_GUI_SCREEN_TITLE = 0,
+    POP_GUI_SCREEN_LOADING = 1,
+    POP_GUI_SCREEN_WORLD = 2
+} pop_gui_screen_t;
+
 typedef struct {
     bool active;
     size_t npc_index;
@@ -617,6 +623,7 @@ typedef struct {
     size_t exchange_index;
     bool showing_answer;
     bool is_player;
+    bool is_amelia_intro;
     bool showing_choices;
     size_t choice_count;
     size_t choice_exchange_indices[POP_GUI_MAX_DIALOG_CHOICES];
@@ -730,6 +737,15 @@ typedef struct {
 
     char events[POP_GUI_MAX_EVENTS][POP_GUI_EVENT_LEN];
     size_t event_count;
+
+    /* Screen state (Pick A Character -> Loading Splash -> World) */
+    pop_gui_screen_t screen;
+    double loading_timer;
+    double loading_progress;
+    bool loading_scene_triggered;
+    char pending_island[64];
+    char pending_scene[128];
+    cairo_surface_t *loader_bg;
 
     /* Controls & interaction */
     bool screenshot_mode;
@@ -2117,6 +2133,8 @@ static void snap_scene_entities_to_hit_mask(pop_gui_app_t *app) {
     snap_camera_to_player(app);
 }
 
+static void start_amelia_intro(pop_gui_app_t *app);
+
 static bool gui_load_scene(pop_gui_app_t *app, const char *island, const char *scene_name) {
     char bundle_path[POP_GUI_PATH_MAX];
     if (!pop_cli_resolve_bundle_path(app->assets_dir, island, scene_name,
@@ -2249,6 +2267,11 @@ static bool gui_load_scene(pop_gui_app_t *app, const char *island, const char *s
         char title[256];
         snprintf(title, sizeof(title), "PoppyTroppy - %s/%s", app->island, app->scene_name);
         gtk_window_set_title(GTK_WINDOW(app->window), title);
+    }
+
+    if (ascii_ieq(island, "hub") && ascii_ieq(scene_name, "homeHub") &&
+        !app->screenshot_mode && !event_has(app, "talk_amelia_done")) {
+        start_amelia_intro(app);
     }
 
     return true;
@@ -2391,6 +2414,56 @@ static void fire_dialog_trigger_event(pop_gui_app_t *app,
     }
 }
 
+static size_t find_npc_index_by_id(const pop_gui_app_t *app, const char *char_id) {
+    if (!char_id || !char_id[0]) {
+        return app->engine.npc_count;
+    }
+    for (size_t i = 0; i < app->engine.npc_count && i < app->scene.npc_count; i++) {
+        char nid[64];
+        copy_pop_str(app->scene.npcs[i].id, nid, sizeof(nid));
+        if (ascii_ieq(nid, char_id)) {
+            return i;
+        }
+    }
+    size_t clen = strlen(char_id);
+    for (size_t i = 0; i < app->engine.npc_count && i < app->scene.npc_count; i++) {
+        char nid[64];
+        copy_pop_str(app->scene.npcs[i].id, nid, sizeof(nid));
+        if (strlen(nid) >= clen && ascii_istarts_with(nid, char_id)) {
+            return i;
+        }
+    }
+    return app->engine.npc_count;
+}
+
+static size_t find_dialog_by_trigger(const pop_gui_app_t *app,
+                                     const char *character_id,
+                                     const char *trigger_event) {
+    if (!trigger_event || !trigger_event[0]) {
+        return app->scene.dialog_count;
+    }
+    for (size_t i = 0; i < app->scene.dialog_count; i++) {
+        const pop_dialog_entry_t *d = &app->scene.dialogs[i];
+        if (d->triggered_by_event.len == 0) {
+            continue;
+        }
+        char tev[128];
+        copy_pop_str(d->triggered_by_event, tev, sizeof(tev));
+        if (!ascii_ieq(tev, trigger_event)) {
+            continue;
+        }
+        if (character_id && character_id[0]) {
+            char cid[64];
+            copy_pop_str(d->character_id, cid, sizeof(cid));
+            if (!ascii_ieq(cid, character_id)) {
+                continue;
+            }
+        }
+        return i;
+    }
+    return app->scene.dialog_count;
+}
+
 static size_t find_linked_dialog_entry(const pop_gui_app_t *app,
                                        pop_str_t link_id,
                                        pop_str_t link_entity,
@@ -2429,7 +2502,9 @@ static size_t find_linked_dialog_entry(const pop_gui_app_t *app,
     return fallback_match;
 }
 
-static void enter_dialog_entry(pop_gui_app_t *app, size_t entry_idx) {
+static void enter_dialog_entry(pop_gui_app_t *app,
+                               size_t entry_idx,
+                               pop_str_t link_entity_override) {
     if (entry_idx >= app->scene.dialog_count) {
         return;
     }
@@ -2440,6 +2515,31 @@ static void enter_dialog_entry(pop_gui_app_t *app, size_t entry_idx) {
     app->dialog.showing_choices = false;
     app->dialog.choice_count = 0;
     app->dialog.text[0] = '\0';
+
+    /* Resolve speaker when linkEntityId or entry character_id switches entities. */
+    char target_speaker[64];
+    target_speaker[0] = '\0';
+    if (link_entity_override.len > 0) {
+        copy_pop_str(link_entity_override, target_speaker, sizeof(target_speaker));
+    } else if (d->character_id.len > 0) {
+        copy_pop_str(d->character_id, target_speaker, sizeof(target_speaker));
+    }
+
+    bool speaker_is_player = ascii_ieq(target_speaker, "player");
+    if (speaker_is_player) {
+        snprintf(app->dialog.speaker, sizeof(app->dialog.speaker), "player");
+    } else if (target_speaker[0]) {
+        /* Keep amelia2 anchor for Amelia's intro chain (dialogs live under id="amelia"). */
+        if (!(app->dialog.is_amelia_intro &&
+              ascii_ieq(target_speaker, "amelia") &&
+              ascii_ieq(app->dialog.speaker, "amelia2"))) {
+            snprintf(app->dialog.speaker, sizeof(app->dialog.speaker), "%s", target_speaker);
+        }
+        size_t nidx = find_npc_index_by_id(app, app->dialog.speaker);
+        if (nidx < app->engine.npc_count) {
+            app->dialog.npc_index = nidx;
+        }
+    }
 
     if (d->is_conversation && d->exchange_count > 0) {
         size_t qcount = 0;
@@ -2478,7 +2578,7 @@ static void enter_dialog_entry(pop_gui_app_t *app, size_t entry_idx) {
         return;
     }
 
-    app->dialog.is_player = false;
+    app->dialog.is_player = speaker_is_player;
     copy_pop_str(d->text, app->dialog.text, sizeof(app->dialog.text));
     fire_dialog_trigger_event(app, d->trigger_event, d->trigger_event_args);
     app->dialog.auto_timer = compute_dialog_duration(app->dialog.text);
@@ -2505,6 +2605,21 @@ static void select_dialog_choice(pop_gui_app_t *app, size_t choice_idx) {
     app->dialog.auto_timer = compute_dialog_duration(app->dialog.text);
 }
 
+static void start_amelia_intro(pop_gui_app_t *app) {
+    size_t idx = find_dialog_by_trigger(app, "amelia", "talk_amelia");
+    if (idx >= app->scene.dialog_count) {
+        return;
+    }
+    memset(&app->dialog, 0, sizeof(app->dialog));
+    app->dialog.active = true;
+    app->dialog.is_amelia_intro = true;
+    snprintf(app->dialog.speaker, sizeof(app->dialog.speaker), "amelia2");
+    app->dialog.npc_index = find_npc_index_by_id(app, "amelia2");
+
+    pop_str_t empty_entity = { NULL, 0 };
+    enter_dialog_entry(app, idx, empty_entity);
+}
+
 static void start_npc_dialog(pop_gui_app_t *app, size_t npc_idx) {
     if (npc_idx >= app->scene.npc_count) {
         return;
@@ -2512,9 +2627,18 @@ static void start_npc_dialog(pop_gui_app_t *app, size_t npc_idx) {
     char nid[64];
     copy_pop_str(app->scene.npcs[npc_idx].id, nid, sizeof(nid));
 
-    /* Find best matching dialog entry for this NPC (event-matched entry points first). */
-    size_t best = app->scene.dialog_count;
-    int best_score = -1;
+    /*
+     * Exact Poptropica DialogSystem selection rules:
+     * 1. Last entry for nid whose event matches an active event (or "default" if none active).
+     * 2. First entry for nid with no event, no id, and no triggeredByEvent.
+     * 3. First entry for nid with no event and no triggeredByEvent.
+     * triggeredByEvent entries are never chosen as generic clickable dialogs.
+     */
+    size_t best_event = app->scene.dialog_count;
+    size_t best_default_ev = app->scene.dialog_count;
+    size_t best_default = app->scene.dialog_count;
+    size_t first_any = app->scene.dialog_count;
+
     for (size_t i = 0; i < app->scene.dialog_count; i++) {
         const pop_dialog_entry_t *d = &app->scene.dialogs[i];
         char cid[64];
@@ -2522,27 +2646,36 @@ static void start_npc_dialog(pop_gui_app_t *app, size_t npc_idx) {
         if (!ascii_ieq(cid, nid)) {
             continue;
         }
-        int score = 1;
+        if (d->triggered_by_event.len > 0) {
+            continue;
+        }
         if (d->event.len > 0) {
             char ev[128];
             copy_pop_str(d->event, ev, sizeof(ev));
             if (ascii_ieq(ev, "default")) {
-                score = 4;
+                best_default_ev = i;
             } else if (event_has(app, ev)) {
-                score = 8;
-            } else {
-                continue;
+                best_event = i;
             }
-        } else if (d->id.len == 0) {
-            score = 3;
+        } else {
+            if (first_any >= app->scene.dialog_count) {
+                first_any = i;
+            }
+            if (d->id.len == 0 && best_default >= app->scene.dialog_count) {
+                best_default = i;
+            }
         }
-        if (d->is_conversation && d->exchange_count > 0) {
-            score += 1;
-        }
-        if (score > best_score) {
-            best_score = score;
-            best = i;
-        }
+    }
+
+    size_t chosen = app->scene.dialog_count;
+    if (best_event < app->scene.dialog_count) {
+        chosen = best_event;
+    } else if (best_default_ev < app->scene.dialog_count) {
+        chosen = best_default_ev;
+    } else if (best_default < app->scene.dialog_count) {
+        chosen = best_default;
+    } else if (first_any < app->scene.dialog_count) {
+        chosen = first_any;
     }
 
     memset(&app->dialog, 0, sizeof(app->dialog));
@@ -2550,7 +2683,7 @@ static void start_npc_dialog(pop_gui_app_t *app, size_t npc_idx) {
     app->dialog.npc_index = npc_idx;
     snprintf(app->dialog.speaker, sizeof(app->dialog.speaker), "%s", nid[0] ? nid : "NPC");
 
-    if (best >= app->scene.dialog_count) {
+    if (chosen >= app->scene.dialog_count) {
         snprintf(app->dialog.text, sizeof(app->dialog.text), "Welcome to %s!", app->scene_name);
         app->dialog.dialog_index = app->scene.dialog_count;
         app->dialog.is_player = false;
@@ -2558,23 +2691,28 @@ static void start_npc_dialog(pop_gui_app_t *app, size_t npc_idx) {
         return;
     }
 
-    enter_dialog_entry(app, best);
+    pop_str_t empty_entity = { NULL, 0 };
+    enter_dialog_entry(app, chosen, empty_entity);
 }
 
 static void finish_dialog(pop_gui_app_t *app) {
+    bool was_amelia_intro = app->dialog.is_amelia_intro;
     char finished_speaker[64];
     snprintf(finished_speaker, sizeof(finished_speaker), "%s", app->dialog.speaker);
     app->dialog.active = false;
+    app->dialog.is_amelia_intro = false;
     app->dialog.showing_choices = false;
     app->dialog.auto_timer = 0.0;
 
-    if (ascii_ieq(app->island, "hub") && ascii_ieq(app->scene_name, "homeHub") &&
-        (ascii_ieq(finished_speaker, "amelia2") || ascii_ieq(finished_speaker, "amelia"))) {
+    if (was_amelia_intro ||
+        (ascii_ieq(app->island, "hub") && ascii_ieq(app->scene_name, "homeHub") &&
+         (ascii_ieq(finished_speaker, "amelia2") || ascii_ieq(finished_speaker, "amelia")) &&
+         !event_has(app, "talk_amelia_done"))) {
         event_add(app, "talk_amelia");
         event_add(app, "talk_amelia_done");
         if (!event_has(app, "gotItem_3767")) {
             event_add(app, "gotItem_3767");
-            open_award_popup(app, "3767", "ADVENTURER OUTFIT");
+            open_award_popup(app, "3767", "Adventurer Outfit");
         }
     }
 }
@@ -2588,6 +2726,13 @@ static void advance_dialog(pop_gui_app_t *app) {
         return;
     }
     const pop_dialog_entry_t *d = &app->scene.dialogs[app->dialog.dialog_index];
+    char cur_char[64];
+    if (d->character_id.len > 0) {
+        copy_pop_str(d->character_id, cur_char, sizeof(cur_char));
+    } else {
+        snprintf(cur_char, sizeof(cur_char), "%s", app->dialog.speaker);
+    }
+
     if (d->is_conversation && d->exchange_count > 0 &&
         app->dialog.exchange_index < d->exchange_count) {
         const pop_dialog_exchange_t *ex = &d->exchanges[app->dialog.exchange_index];
@@ -2600,14 +2745,14 @@ static void advance_dialog(pop_gui_app_t *app) {
             app->dialog.auto_timer = compute_dialog_duration(app->dialog.text);
             return;
         }
-        if (app->dialog.chain_steps < 12) {
+        if (app->dialog.chain_steps < 24) {
             pop_str_t lnk = app->dialog.showing_answer ? ex->answer_link : ex->question_link;
             pop_str_t lent = app->dialog.showing_answer ? ex->answer_link_entity
                                                         : ex->question_link_entity;
-            size_t next_idx = find_linked_dialog_entry(app, lnk, lent, app->dialog.speaker);
+            size_t next_idx = find_linked_dialog_entry(app, lnk, lent, cur_char);
             if (next_idx < app->scene.dialog_count && next_idx != app->dialog.dialog_index) {
                 app->dialog.chain_steps++;
-                enter_dialog_entry(app, next_idx);
+                enter_dialog_entry(app, next_idx, lent);
                 return;
             }
         }
@@ -2615,12 +2760,11 @@ static void advance_dialog(pop_gui_app_t *app) {
         return;
     }
 
-    if (app->dialog.chain_steps < 12 && d->link.len > 0) {
-        size_t next_idx = find_linked_dialog_entry(app, d->link, d->link_entity_id,
-                                                   app->dialog.speaker);
+    if (app->dialog.chain_steps < 24 && d->link.len > 0) {
+        size_t next_idx = find_linked_dialog_entry(app, d->link, d->link_entity_id, cur_char);
         if (next_idx < app->scene.dialog_count && next_idx != app->dialog.dialog_index) {
             app->dialog.chain_steps++;
-            enter_dialog_entry(app, next_idx);
+            enter_dialog_entry(app, next_idx, d->link_entity_id);
             return;
         }
     }
@@ -3985,6 +4129,10 @@ static bool is_cursor_over_interactive(const pop_gui_app_t *app) {
     double mx = app->mouse_x;
     double my = app->mouse_y;
 
+    if (app->screen == POP_GUI_SCREEN_TITLE || app->screen == POP_GUI_SCREEN_LOADING) {
+        return true;
+    }
+
     if (app->award.active) {
         pop_award_layout_t L;
         compute_award_layout(&L);
@@ -4221,7 +4369,576 @@ static void draw_poptropica_cursor(cairo_t *cr, const pop_gui_app_t *app) {
     cairo_restore(cr);
 }
 
+static cairo_surface_t *load_image_file_to_cairo(const char *path) {
+    if (!path || !path[0]) {
+        return NULL;
+    }
+    GError *err = NULL;
+    GdkPixbuf *pb = gdk_pixbuf_new_from_file(path, &err);
+    if (err) {
+        g_error_free(err);
+    }
+    if (!pb) {
+        return NULL;
+    }
+    int w = gdk_pixbuf_get_width(pb);
+    int h = gdk_pixbuf_get_height(pb);
+    cairo_surface_t *surf = NULL;
+    if (w > 0 && h > 0) {
+        surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+        cairo_t *cr = cairo_create(surf);
+        gdk_cairo_set_source_pixbuf(cr, pb, 0.0, 0.0);
+        cairo_paint(cr);
+        cairo_destroy(cr);
+    }
+    g_object_unref(pb);
+    return surf;
+}
+
+typedef struct {
+    double left_cx, left_cy, arrow_r;
+    double right_cx, right_cy;
+    double left_av_x, left_av_y;
+    double center_av_x, center_av_y;
+    double right_av_x, right_av_y;
+    double play_x, play_y, play_w, play_h;
+} pop_title_layout_t;
+
+static void compute_title_layout(pop_title_layout_t *L) {
+    L->left_cx = 175.0;
+    L->left_cy = 390.0;
+    L->right_cx = (double)POP_WIN_W - 175.0;
+    L->right_cy = 390.0;
+    L->arrow_r = 38.0;
+    L->left_av_x = 365.0;
+    L->left_av_y = 485.0;
+    L->center_av_x = (double)POP_WIN_W * 0.5;
+    L->center_av_y = 505.0;
+    L->right_av_x = (double)POP_WIN_W - 365.0;
+    L->right_av_y = 485.0;
+    L->play_w = 276.0;
+    L->play_h = 66.0;
+    L->play_x = ((double)POP_WIN_W - L->play_w) * 0.5;
+    L->play_y = 598.0;
+}
+
+static void title_cycle_character(pop_gui_app_t *app, int delta) {
+    if (app->quickpick_count == 0) {
+        return;
+    }
+    size_t n = app->quickpick_count;
+    if (delta < 0) {
+        app->selected_quickpick = (app->selected_quickpick + n - 1u) % n;
+    } else {
+        app->selected_quickpick = (app->selected_quickpick + 1u) % n;
+    }
+    app->player_look = app->quickpick_looks[app->selected_quickpick];
+}
+
+static void title_begin_play(pop_gui_app_t *app) {
+    if (app->quickpick_count > 0) {
+        app->player_look = app->quickpick_looks[app->selected_quickpick % app->quickpick_count];
+    }
+    if (!app->pending_island[0] || !app->pending_scene[0]) {
+        snprintf(app->pending_island, sizeof(app->pending_island), "hub");
+        snprintf(app->pending_scene, sizeof(app->pending_scene), "homeHub");
+    }
+    app->screen = POP_GUI_SCREEN_LOADING;
+    app->loading_timer = 0.0;
+    app->loading_progress = 0.0;
+    app->loading_scene_triggered = false;
+    if (app->window) {
+        gtk_window_set_title(GTK_WINDOW(app->window), "PoppyTroppy - Loading Home Island...");
+    }
+}
+
+static void draw_soft_cloud(cairo_t *cr, double cx, double cy, double scale, double alpha) {
+    cairo_save(cr);
+    cairo_translate(cr, cx, cy);
+    cairo_scale(cr, scale, scale);
+    cairo_new_path(cr);
+    cairo_arc(cr, -42.0, 6.0, 26.0, 0.0, 2.0 * POP_GUI_PI);
+    cairo_arc(cr, -14.0, -10.0, 34.0, 0.0, 2.0 * POP_GUI_PI);
+    cairo_arc(cr, 22.0, -4.0, 30.0, 0.0, 2.0 * POP_GUI_PI);
+    cairo_arc(cr, 48.0, 8.0, 22.0, 0.0, 2.0 * POP_GUI_PI);
+    cairo_rectangle(cr, -42.0, 4.0, 90.0, 28.0);
+    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, alpha);
+    cairo_fill(cr);
+    cairo_restore(cr);
+}
+
+static void draw_sky_and_sunburst(cairo_t *cr, double elapsed, double cx, double cy) {
+    cairo_pattern_t *sky = cairo_pattern_create_linear(0.0, 0.0, 0.0, (double)POP_WIN_H);
+    cairo_pattern_add_color_stop_rgb(sky, 0.0, 0.07, 0.49, 0.94);
+    cairo_pattern_add_color_stop_rgb(sky, 0.52, 0.25, 0.72, 0.99);
+    cairo_pattern_add_color_stop_rgb(sky, 1.0, 0.64, 0.90, 1.00);
+    cairo_set_source(cr, sky);
+    cairo_rectangle(cr, 0.0, 0.0, POP_WIN_W, POP_WIN_H);
+    cairo_fill(cr);
+    cairo_pattern_destroy(sky);
+
+    /* Subtle Poptropica sunburst rays radiating from behind the stage center. */
+    cairo_save(cr);
+    cairo_translate(cr, cx, cy);
+    double rot = elapsed * 0.08;
+    int ray_count = 16;
+    double step = (2.0 * POP_GUI_PI) / (double)ray_count;
+    for (int i = 0; i < ray_count; i++) {
+        double a0 = rot + (double)i * step;
+        double a1 = a0 + step * 0.48;
+        cairo_new_path(cr);
+        cairo_move_to(cr, 0.0, 0.0);
+        cairo_arc(cr, 0.0, 0.0, 1100.0, a0, a1);
+        cairo_close_path(cr);
+        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.11);
+        cairo_fill(cr);
+    }
+    cairo_restore(cr);
+
+    /* Soft white clouds drifting gently across the sky. */
+    double drift = fmod(elapsed * 8.0, 160.0);
+    draw_soft_cloud(cr, 150.0 + drift * 0.25, 165.0, 1.15, 0.85);
+    draw_soft_cloud(cr, 1110.0 - drift * 0.20, 150.0, 1.25, 0.82);
+    draw_soft_cloud(cr, 250.0 - drift * 0.15, 535.0, 0.95, 0.55);
+    draw_soft_cloud(cr, 1040.0 + drift * 0.18, 525.0, 1.05, 0.55);
+}
+
+static void draw_title_screen(cairo_t *cr, pop_gui_app_t *app) {
+    pop_title_layout_t L;
+    compute_title_layout(&L);
+
+    draw_sky_and_sunburst(cr, app->sim_elapsed, L.center_av_x, 385.0);
+
+    /* Curved stage hill / horizon arc at bottom to ground the 3 avatars. */
+    cairo_save(cr);
+    cairo_new_path(cr);
+    cairo_move_to(cr, -40.0, 560.0);
+    cairo_curve_to(cr, 320.0, 488.0, 960.0, 488.0, (double)POP_WIN_W + 40.0, 560.0);
+    cairo_line_to(cr, (double)POP_WIN_W + 40.0, (double)POP_WIN_H + 20.0);
+    cairo_line_to(cr, -40.0, (double)POP_WIN_H + 20.0);
+    cairo_close_path(cr);
+    cairo_pattern_t *hill = cairo_pattern_create_linear(0.0, 490.0, 0.0, (double)POP_WIN_H);
+    cairo_pattern_add_color_stop_rgb(hill, 0.0, 0.92, 0.98, 1.00);
+    cairo_pattern_add_color_stop_rgb(hill, 0.35, 0.78, 0.93, 1.00);
+    cairo_pattern_add_color_stop_rgb(hill, 1.0, 0.56, 0.84, 0.98);
+    cairo_set_source(cr, hill);
+    cairo_fill_preserve(cr);
+    cairo_pattern_destroy(hill);
+    set_rgb24(cr, 0xFFFFFF, 0.85);
+    cairo_set_line_width(cr, 4.0);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+
+    /* Top curved blue ribbon banner: "PICK A CHARACTER". */
+    {
+        double rx = (double)POP_WIN_W * 0.5;
+        double ry = 76.0;
+        double hw = 250.0;
+        double hh = 34.0;
+        double arch = 14.0;
+
+        /* Left ribbon tail */
+        cairo_new_path(cr);
+        cairo_move_to(cr, rx - hw + 22.0, ry - hh + 12.0);
+        cairo_line_to(cr, rx - hw - 52.0, ry - hh + 24.0);
+        cairo_line_to(cr, rx - hw - 32.0, ry + 14.0);
+        cairo_line_to(cr, rx - hw - 52.0, ry + hh + 14.0);
+        cairo_line_to(cr, rx - hw + 26.0, ry + hh + 6.0);
+        cairo_close_path(cr);
+        set_rgb24(cr, 0x0F5CC0, 1.0);
+        cairo_fill_preserve(cr);
+        set_rgb24(cr, 0x13294B, 1.0);
+        cairo_set_line_width(cr, 3.6);
+        cairo_stroke(cr);
+
+        /* Right ribbon tail */
+        cairo_new_path(cr);
+        cairo_move_to(cr, rx + hw - 22.0, ry - hh + 12.0);
+        cairo_line_to(cr, rx + hw + 52.0, ry - hh + 24.0);
+        cairo_line_to(cr, rx + hw + 32.0, ry + 14.0);
+        cairo_line_to(cr, rx + hw + 52.0, ry + hh + 14.0);
+        cairo_line_to(cr, rx + hw - 26.0, ry + hh + 6.0);
+        cairo_close_path(cr);
+        set_rgb24(cr, 0x0F5CC0, 1.0);
+        cairo_fill_preserve(cr);
+        set_rgb24(cr, 0x13294B, 1.0);
+        cairo_set_line_width(cr, 3.6);
+        cairo_stroke(cr);
+
+        /* Drop shadow under curved ribbon */
+        cairo_save(cr);
+        cairo_translate(cr, 0.0, 5.0);
+        cairo_new_path(cr);
+        cairo_move_to(cr, rx - hw, ry - hh + arch);
+        cairo_curve_to(cr, rx - hw * 0.45, ry - hh - arch, rx + hw * 0.45, ry - hh - arch,
+                       rx + hw, ry - hh + arch);
+        cairo_line_to(cr, rx + hw, ry + hh + arch);
+        cairo_curve_to(cr, rx + hw * 0.45, ry + hh - arch, rx - hw * 0.45, ry + hh - arch,
+                       rx - hw, ry + hh + arch);
+        cairo_close_path(cr);
+        set_rgb24(cr, 0x13294B, 0.28);
+        cairo_fill(cr);
+        cairo_restore(cr);
+
+        /* Main curved ribbon fill + navy border */
+        cairo_new_path(cr);
+        cairo_move_to(cr, rx - hw, ry - hh + arch);
+        cairo_curve_to(cr, rx - hw * 0.45, ry - hh - arch, rx + hw * 0.45, ry - hh - arch,
+                       rx + hw, ry - hh + arch);
+        cairo_line_to(cr, rx + hw, ry + hh + arch);
+        cairo_curve_to(cr, rx + hw * 0.45, ry + hh - arch, rx - hw * 0.45, ry + hh - arch,
+                       rx - hw, ry + hh + arch);
+        cairo_close_path(cr);
+
+        cairo_pattern_t *rg = cairo_pattern_create_linear(0.0, ry - hh - arch, 0.0, ry + hh + arch);
+        cairo_pattern_add_color_stop_rgb(rg, 0.0, 0.24, 0.68, 1.00);
+        cairo_pattern_add_color_stop_rgb(rg, 0.55, 0.10, 0.52, 0.96);
+        cairo_pattern_add_color_stop_rgb(rg, 1.0, 0.06, 0.38, 0.82);
+        cairo_set_source(cr, rg);
+        cairo_fill_preserve(cr);
+        cairo_pattern_destroy(rg);
+        set_rgb24(cr, 0x13294B, 1.0);
+        cairo_set_line_width(cr, 4.0);
+        cairo_stroke(cr);
+
+        /* Inner glossy white top curve */
+        cairo_new_path(cr);
+        cairo_move_to(cr, rx - hw + 12.0, ry - hh + arch + 6.0);
+        cairo_curve_to(cr, rx - hw * 0.45, ry - hh - arch + 6.0,
+                       rx + hw * 0.45, ry - hh - arch + 6.0,
+                       rx + hw - 12.0, ry - hh + arch + 6.0);
+        set_rgb24(cr, 0xFFFFFF, 0.42);
+        cairo_set_line_width(cr, 3.0);
+        cairo_stroke(cr);
+
+        /* Banner title text */
+        const char *heading = "PICK A CHARACTER";
+        cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+        cairo_set_font_size(cr, 32.0);
+        cairo_text_extents_t ext;
+        cairo_text_extents(cr, heading, &ext);
+        double tx = rx - ext.width * 0.5 - ext.x_bearing;
+        double ty = ry + ext.height * 0.5 - 2.0;
+
+        set_rgb24(cr, 0x13294B, 0.85);
+        cairo_move_to(cr, tx + 2.5, ty + 3.0);
+        cairo_show_text(cr, heading);
+
+        set_rgb24(cr, 0xFFFFFF, 1.0);
+        cairo_move_to(cr, tx, ty);
+        cairo_show_text(cr, heading);
+    }
+
+    /* Center spotlight halo + elliptical podium shadow behind center avatar. */
+    {
+        cairo_pattern_t *glow = cairo_pattern_create_radial(
+            L.center_av_x, 380.0, 20.0,
+            L.center_av_x, 380.0, 210.0);
+        cairo_pattern_add_color_stop_rgba(glow, 0.0, 1.0, 1.0, 1.0, 0.42);
+        cairo_pattern_add_color_stop_rgba(glow, 0.65, 1.0, 1.0, 1.0, 0.14);
+        cairo_pattern_add_color_stop_rgba(glow, 1.0, 1.0, 1.0, 1.0, 0.0);
+        cairo_set_source(cr, glow);
+        cairo_arc(cr, L.center_av_x, 380.0, 210.0, 0.0, 2.0 * POP_GUI_PI);
+        cairo_fill(cr);
+        cairo_pattern_destroy(glow);
+
+        /* Spotlight podium shadow under center character */
+        cairo_save(cr);
+        cairo_translate(cr, L.center_av_x, L.center_av_y + 6.0);
+        cairo_scale(cr, 1.0, 0.24);
+        cairo_arc(cr, 0.0, 0.0, 96.0, 0.0, 2.0 * POP_GUI_PI);
+        set_rgb24(cr, 0x13294B, 0.22);
+        cairo_fill(cr);
+        cairo_arc(cr, 0.0, 0.0, 72.0, 0.0, 2.0 * POP_GUI_PI);
+        set_rgb24(cr, 0x1C8CF8, 0.20);
+        cairo_fill(cr);
+        cairo_restore(cr);
+    }
+
+    /* 3 live animated real GAF Poptropica avatars (left, right, center). */
+    const PopAvatarLook *center_look = &app->player_look;
+    const PopAvatarLook *left_look = &app->player_look;
+    const PopAvatarLook *right_look = &app->player_look;
+    size_t center_idx = 0;
+    if (app->quickpick_count > 0) {
+        center_idx = app->selected_quickpick % app->quickpick_count;
+        size_t left_idx = (center_idx + app->quickpick_count - 1u) % app->quickpick_count;
+        size_t right_idx = (center_idx + 1u) % app->quickpick_count;
+        center_look = &app->quickpick_looks[center_idx];
+        left_look = &app->quickpick_looks[left_idx];
+        right_look = &app->quickpick_looks[right_idx];
+    }
+
+    /* Left avatar (smaller, facing right toward center) */
+    cairo_save(cr);
+    cairo_translate(cr, L.left_av_x, L.left_av_y);
+    cairo_scale(cr, 1.65, 1.65);
+    draw_avatar(cr, app, 0.0f, 0.0f, false, POP_ANIM_STAND,
+                (float)app->sim_elapsed + 0.6f, 0.0f, left_look);
+    cairo_restore(cr);
+
+    /* Right avatar (smaller, facing left toward center) */
+    cairo_save(cr);
+    cairo_translate(cr, L.right_av_x, L.right_av_y);
+    cairo_scale(cr, 1.65, 1.65);
+    draw_avatar(cr, app, 0.0f, 0.0f, true, POP_ANIM_STAND,
+                (float)app->sim_elapsed + 1.3f, 0.0f, right_look);
+    cairo_restore(cr);
+
+    /* Center avatar (enlarged & highlighted) */
+    cairo_save(cr);
+    cairo_translate(cr, L.center_av_x, L.center_av_y);
+    cairo_scale(cr, 2.25, 2.25);
+    draw_avatar(cr, app, 0.0f, 0.0f, false, POP_ANIM_STAND,
+                (float)app->sim_elapsed, 0.0f, center_look);
+    cairo_restore(cr);
+
+    /* Left and right chevron arrow buttons (< and >). */
+    for (int side = 0; side < 2; side++) {
+        double cx = (side == 0) ? L.left_cx : L.right_cx;
+        double cy = (side == 0) ? L.left_cy : L.right_cy;
+        bool hover = (!app->screenshot_mode &&
+                      hypot(app->mouse_x - cx, app->mouse_y - cy) <= L.arrow_r);
+
+        /* Soft drop shadow */
+        cairo_arc(cr, cx + 2.0, cy + 4.0, L.arrow_r, 0.0, 2.0 * POP_GUI_PI);
+        set_rgb24(cr, 0x13294B, 0.25);
+        cairo_fill(cr);
+
+        /* Glossy blue/white circle */
+        cairo_arc(cr, cx, cy, L.arrow_r, 0.0, 2.0 * POP_GUI_PI);
+        cairo_pattern_t *bg = cairo_pattern_create_linear(0.0, cy - L.arrow_r, 0.0, cy + L.arrow_r);
+        if (hover) {
+            cairo_pattern_add_color_stop_rgb(bg, 0.0, 0.42, 0.80, 1.00);
+            cairo_pattern_add_color_stop_rgb(bg, 1.0, 0.14, 0.56, 0.96);
+        } else {
+            cairo_pattern_add_color_stop_rgb(bg, 0.0, 0.22, 0.66, 0.99);
+            cairo_pattern_add_color_stop_rgb(bg, 1.0, 0.08, 0.42, 0.86);
+        }
+        cairo_set_source(cr, bg);
+        cairo_fill_preserve(cr);
+        cairo_pattern_destroy(bg);
+
+        set_rgb24(cr, 0xFFFFFF, 1.0);
+        cairo_set_line_width(cr, 5.5);
+        cairo_stroke_preserve(cr);
+        set_rgb24(cr, 0x13294B, 1.0);
+        cairo_set_line_width(cr, 2.8);
+        cairo_stroke(cr);
+
+        /* Bold white chevron icon */
+        double dir = (side == 0) ? -1.0 : 1.0;
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+        cairo_new_path(cr);
+        cairo_move_to(cr, cx - dir * 8.0, cy - 15.0);
+        cairo_line_to(cr, cx + dir * 10.0, cy);
+        cairo_line_to(cr, cx - dir * 8.0, cy + 15.0);
+        set_rgb24(cr, 0x13294B, 0.50);
+        cairo_set_line_width(cr, 8.5);
+        cairo_stroke_preserve(cr);
+        set_rgb24(cr, 0xFFFFFF, 1.0);
+        cairo_set_line_width(cr, 5.5);
+        cairo_stroke(cr);
+    }
+
+    /* Selected character name badge below the center avatar. */
+    {
+        const char *cname = (center_look && center_look->id[0]) ? center_look->id : "Poptropican";
+        cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+        cairo_set_font_size(cr, 22.0);
+        cairo_text_extents_t ext;
+        cairo_text_extents(cr, cname, &ext);
+        double pw = ext.width + 44.0;
+        if (pw < 200.0) pw = 200.0;
+        double ph = 38.0;
+        double px = L.center_av_x - pw * 0.5;
+        double py = 532.0;
+
+        draw_rounded_rect(cr, px + 2.0, py + 3.0, pw, ph, 19.0);
+        set_rgb24(cr, 0x13294B, 0.20);
+        cairo_fill(cr);
+
+        draw_rounded_rect(cr, px, py, pw, ph, 19.0);
+        set_rgb24(cr, 0xFFFFFF, 0.96);
+        cairo_fill_preserve(cr);
+        set_rgb24(cr, 0x13294B, 1.0);
+        cairo_set_line_width(cr, 2.8);
+        cairo_stroke(cr);
+
+        set_rgb24(cr, 0x13294B, 1.0);
+        cairo_move_to(cr, L.center_av_x - ext.width * 0.5 - ext.x_bearing,
+                      py + ph * 0.5 + ext.height * 0.5 - 1.0);
+        cairo_show_text(cr, cname);
+
+        /* Subtle pagination dots for the 8 QuickPick characters. */
+        if (app->quickpick_count > 1) {
+            double dot_gap = 14.0;
+            double total_w = (double)(app->quickpick_count - 1u) * dot_gap;
+            double dx0 = L.center_av_x - total_w * 0.5;
+            double dy = py + ph + 14.0;
+            for (size_t i = 0; i < app->quickpick_count; i++) {
+                bool sel = (i == center_idx);
+                cairo_arc(cr, dx0 + (double)i * dot_gap, dy, sel ? 4.8 : 3.2, 0.0, 2.0 * POP_GUI_PI);
+                set_rgb24(cr, sel ? 0x1C8CF8 : 0x13294B, sel ? 1.0 : 0.35);
+                cairo_fill(cr);
+            }
+        }
+    }
+
+    /* Big glossy green PLAY NOW button. */
+    {
+        bool hover = (!app->screenshot_mode &&
+                      app->mouse_x >= L.play_x && app->mouse_x <= L.play_x + L.play_w &&
+                      app->mouse_y >= L.play_y && app->mouse_y <= L.play_y + L.play_h);
+
+        /* Drop shadow */
+        draw_rounded_rect(cr, L.play_x + 2.0, L.play_y + 5.0, L.play_w, L.play_h, 33.0);
+        set_rgb24(cr, 0x13294B, 0.30);
+        cairo_fill(cr);
+
+        /* Button fill */
+        draw_rounded_rect(cr, L.play_x, L.play_y, L.play_w, L.play_h, 33.0);
+        cairo_pattern_t *pg = cairo_pattern_create_linear(0.0, L.play_y, 0.0, L.play_y + L.play_h);
+        if (hover) {
+            cairo_pattern_add_color_stop_rgb(pg, 0.0, 0.58, 0.98, 0.24);
+            cairo_pattern_add_color_stop_rgb(pg, 0.55, 0.26, 0.84, 0.14);
+            cairo_pattern_add_color_stop_rgb(pg, 1.0, 0.14, 0.66, 0.08);
+        } else {
+            cairo_pattern_add_color_stop_rgb(pg, 0.0, 0.48, 0.95, 0.18);
+            cairo_pattern_add_color_stop_rgb(pg, 0.55, 0.18, 0.76, 0.10);
+            cairo_pattern_add_color_stop_rgb(pg, 1.0, 0.10, 0.58, 0.06);
+        }
+        cairo_set_source(cr, pg);
+        cairo_fill_preserve(cr);
+        cairo_pattern_destroy(pg);
+
+        /* Crisp white + navy double border */
+        set_rgb24(cr, 0xFFFFFF, 0.92);
+        cairo_set_line_width(cr, 6.0);
+        cairo_stroke_preserve(cr);
+        set_rgb24(cr, 0x13294B, 1.0);
+        cairo_set_line_width(cr, 3.2);
+        cairo_stroke(cr);
+
+        /* Glossy top highlight band */
+        draw_rounded_rect(cr, L.play_x + 14.0, L.play_y + 7.0,
+                          L.play_w - 28.0, L.play_h * 0.36, 14.0);
+        set_rgb24(cr, 0xFFFFFF, 0.32);
+        cairo_fill(cr);
+
+        const char *label = "PLAY NOW";
+        cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+        cairo_set_font_size(cr, 28.0);
+        cairo_text_extents_t ext;
+        cairo_text_extents(cr, label, &ext);
+        double tx = L.play_x + (L.play_w - ext.width) * 0.5 - ext.x_bearing;
+        double ty = L.play_y + (L.play_h + ext.height) * 0.5 - 2.0;
+
+        set_rgb24(cr, 0x0B3D04, 0.85);
+        cairo_move_to(cr, tx + 2.0, ty + 2.5);
+        cairo_show_text(cr, label);
+
+        set_rgb24(cr, 0xFFFFFF, 1.0);
+        cairo_move_to(cr, tx, ty);
+        cairo_show_text(cr, label);
+    }
+
+    draw_poptropica_cursor(cr, app);
+}
+
+static void draw_loading_screen(cairo_t *cr, pop_gui_app_t *app) {
+    if (app->loader_bg) {
+        int bw = cairo_image_surface_get_width(app->loader_bg);
+        int bh = cairo_image_surface_get_height(app->loader_bg);
+        if (bw > 0 && bh > 0) {
+            double sx = (double)POP_WIN_W / (double)bw;
+            double sy = (double)POP_WIN_H / (double)bh;
+            double sc = (sx > sy) ? sx : sy;
+            double dx = ((double)POP_WIN_W - (double)bw * sc) * 0.5;
+            double dy = ((double)POP_WIN_H - (double)bh * sc) * 0.5;
+            cairo_save(cr);
+            cairo_translate(cr, dx, dy);
+            cairo_scale(cr, sc, sc);
+            cairo_set_source_surface(cr, app->loader_bg, 0.0, 0.0);
+            cairo_paint(cr);
+            cairo_restore(cr);
+        }
+    } else {
+        draw_sky_and_sunburst(cr, app->sim_elapsed, (double)POP_WIN_W * 0.5, (double)POP_WIN_H * 0.45);
+    }
+
+    /* Centered loading card with progress bar. */
+    double cw = 480.0;
+    double ch = 132.0;
+    double cx = ((double)POP_WIN_W - cw) * 0.5;
+    double cy = (double)POP_WIN_H * 0.64;
+
+    draw_rounded_rect(cr, cx + 3.0, cy + 5.0, cw, ch, 22.0);
+    set_rgb24(cr, 0x13294B, 0.35);
+    cairo_fill(cr);
+
+    draw_rounded_rect(cr, cx, cy, cw, ch, 22.0);
+    set_rgb24(cr, 0xFFFFFF, 0.96);
+    cairo_fill_preserve(cr);
+    set_rgb24(cr, 0x13294B, 1.0);
+    cairo_set_line_width(cr, 3.6);
+    cairo_stroke(cr);
+
+    draw_rounded_rect(cr, cx + 3.0, cy + 3.0, cw - 6.0, ch - 6.0, 19.0);
+    set_rgb24(cr, 0x1C8CF8, 0.90);
+    cairo_set_line_width(cr, 2.0);
+    cairo_stroke(cr);
+
+    const char *msg = "Loading Home Island...";
+    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size(cr, 24.0);
+    cairo_text_extents_t ext;
+    cairo_text_extents(cr, msg, &ext);
+    set_rgb24(cr, 0x13294B, 1.0);
+    cairo_move_to(cr, cx + (cw - ext.width) * 0.5 - ext.x_bearing, cy + 48.0);
+    cairo_show_text(cr, msg);
+
+    /* Progress bar track and fill */
+    double bx = cx + 44.0;
+    double by = cy + 74.0;
+    double bw = cw - 88.0;
+    double bh = 28.0;
+
+    draw_rounded_rect(cr, bx, by, bw, bh, 14.0);
+    set_rgb24(cr, 0xDDEEFF, 1.0);
+    cairo_fill_preserve(cr);
+    set_rgb24(cr, 0x13294B, 1.0);
+    cairo_set_line_width(cr, 2.6);
+    cairo_stroke(cr);
+
+    double prog = app->loading_progress;
+    if (prog < 0.08) prog = 0.08;
+    if (prog > 1.0) prog = 1.0;
+    double fw = (bw - 6.0) * prog;
+    if (fw < 22.0) fw = 22.0;
+
+    draw_rounded_rect(cr, bx + 3.0, by + 3.0, fw, bh - 6.0, 11.0);
+    cairo_pattern_t *fg = cairo_pattern_create_linear(0.0, by, 0.0, by + bh);
+    cairo_pattern_add_color_stop_rgb(fg, 0.0, 0.48, 0.95, 0.18);
+    cairo_pattern_add_color_stop_rgb(fg, 1.0, 0.14, 0.70, 0.10);
+    cairo_set_source(cr, fg);
+    cairo_fill(cr);
+    cairo_pattern_destroy(fg);
+
+    draw_poptropica_cursor(cr, app);
+}
+
 static void render_frame(cairo_t *cr, pop_gui_app_t *app) {
+    if (app->screen == POP_GUI_SCREEN_TITLE) {
+        draw_title_screen(cr, app);
+        return;
+    }
+    if (app->screen == POP_GUI_SCREEN_LOADING) {
+        draw_loading_screen(cr, app);
+        return;
+    }
+
     /* Sky gradient fallback behind transparent layer areas. */
     cairo_pattern_t *sky = cairo_pattern_create_linear(0.0, 0.0, 0.0, (double)POP_WIN_H);
     cairo_pattern_add_color_stop_rgb(sky, 0.0, 0.16, 0.66, 0.98);
@@ -4840,12 +5557,36 @@ static void perform_interact(pop_gui_app_t *app) {
 
 static gboolean on_tick(gpointer user_data) {
     pop_gui_app_t *app = (pop_gui_app_t *)user_data;
-    if (!app->scene_loaded) {
+    const float dt = (float)(1.0 / 60.0);
+    app->sim_elapsed += (double)dt;
+
+    if (app->screen == POP_GUI_SCREEN_TITLE) {
+        if (app->canvas) {
+            gtk_widget_queue_draw(app->canvas);
+        }
         return G_SOURCE_CONTINUE;
     }
 
-    const float dt = (float)(1.0 / 60.0);
-    app->sim_elapsed += (double)dt;
+    if (app->screen == POP_GUI_SCREEN_LOADING) {
+        app->loading_timer += (double)dt;
+        app->loading_progress = app->loading_timer / 0.45;
+        if (!app->loading_scene_triggered && app->loading_timer >= 0.10) {
+            app->loading_scene_triggered = true;
+            if (!gui_load_scene(app, app->pending_island, app->pending_scene)) {
+                app->screen = POP_GUI_SCREEN_TITLE;
+            }
+        } else if (app->loading_scene_triggered && app->loading_timer >= 0.45) {
+            app->screen = POP_GUI_SCREEN_WORLD;
+        }
+        if (app->canvas) {
+            gtk_widget_queue_draw(app->canvas);
+        }
+        return G_SOURCE_CONTINUE;
+    }
+
+    if (!app->scene_loaded) {
+        return G_SOURCE_CONTINUE;
+    }
     if (app->toast_timer > 0.0) {
         app->toast_timer -= (double)dt;
         if (app->toast_timer < 0.0) {
@@ -4984,6 +5725,33 @@ static gboolean on_button_press(GtkWidget *widget, GdkEventButton *ev, gpointer 
     }
     app->mouse_x = ev->x;
     app->mouse_y = ev->y;
+
+    if (app->screen == POP_GUI_SCREEN_LOADING) {
+        return TRUE;
+    }
+
+    if (app->screen == POP_GUI_SCREEN_TITLE) {
+        pop_title_layout_t L;
+        compute_title_layout(&L);
+        if (hypot(ev->x - L.left_cx, ev->y - L.left_cy) <= L.arrow_r + 6.0 ||
+            (ev->x >= L.left_av_x - 75.0 && ev->x <= L.left_av_x + 75.0 &&
+             ev->y >= L.left_av_y - 210.0 && ev->y <= L.left_av_y + 16.0)) {
+            title_cycle_character(app, -1);
+            return TRUE;
+        }
+        if (hypot(ev->x - L.right_cx, ev->y - L.right_cy) <= L.arrow_r + 6.0 ||
+            (ev->x >= L.right_av_x - 75.0 && ev->x <= L.right_av_x + 75.0 &&
+             ev->y >= L.right_av_y - 210.0 && ev->y <= L.right_av_y + 16.0)) {
+            title_cycle_character(app, 1);
+            return TRUE;
+        }
+        if (ev->x >= L.play_x && ev->x <= L.play_x + L.play_w &&
+            ev->y >= L.play_y && ev->y <= L.play_y + L.play_h) {
+            title_begin_play(app);
+            return TRUE;
+        }
+        return TRUE;
+    }
 
     if (app->award.active) {
         pop_award_layout_t L;
@@ -5144,6 +5912,39 @@ static gboolean on_button_press(GtkWidget *widget, GdkEventButton *ev, gpointer 
 static gboolean on_key_press(GtkWidget *widget, GdkEventKey *ev, gpointer user_data) {
     (void)widget;
     pop_gui_app_t *app = (pop_gui_app_t *)user_data;
+
+    if (app->screen == POP_GUI_SCREEN_TITLE) {
+        switch (ev->keyval) {
+            case GDK_KEY_a:
+            case GDK_KEY_A:
+            case GDK_KEY_Left:
+                title_cycle_character(app, -1);
+                return TRUE;
+            case GDK_KEY_d:
+            case GDK_KEY_D:
+            case GDK_KEY_Right:
+                title_cycle_character(app, 1);
+                return TRUE;
+            case GDK_KEY_Return:
+            case GDK_KEY_space:
+                title_begin_play(app);
+                return TRUE;
+            case GDK_KEY_Escape:
+                if (gtk_main_level() > 0) {
+                    gtk_main_quit();
+                }
+                return TRUE;
+            default:
+                return TRUE;
+        }
+    }
+
+    if (app->screen == POP_GUI_SCREEN_LOADING) {
+        if (ev->keyval == GDK_KEY_Escape && gtk_main_level() > 0) {
+            gtk_main_quit();
+        }
+        return TRUE;
+    }
 
     switch (ev->keyval) {
         case GDK_KEY_a:
@@ -5343,6 +6144,17 @@ static bool app_init(pop_gui_app_t *app, const char *assets_dir, bool screenshot
         }
     }
 
+    /* Load Poptropica loader splash background (assets/loader-background.jpg). */
+    {
+        char bg_path[POP_GUI_PATH_MAX + 128];
+        int bn = snprintf(bg_path, sizeof(bg_path), "%s/assets/loader-background.jpg",
+                          app->assets_dir);
+        if (bn > 0 && (size_t)bn < sizeof(bg_path)) {
+            (void)pop_assets_ensure_path(app->assets_dir, bg_path);
+            app->loader_bg = load_image_file_to_cairo(bg_path);
+        }
+    }
+
     return true;
 }
 
@@ -5350,6 +6162,10 @@ static void app_destroy(pop_gui_app_t *app) {
     stop_scene_music(app);
     close_award_popup(app);
     unload_scene_assets(app);
+    if (app->loader_bg) {
+        cairo_surface_destroy(app->loader_bg);
+        app->loader_bg = NULL;
+    }
     part_cache_destroy(&app->parts);
     for (size_t i = 0; i < POP_GUI_MAX_ISLAND_THUMBS; i++) {
         if (app->island_thumbs[i]) {
@@ -5378,13 +6194,19 @@ int pop_gui_screenshot(const char *assets_dir,
         return 1;
     }
 
-    char island[64];
-    char scene[128];
-    if (!parse_scene_spec(scene_spec, island, sizeof(island), scene, sizeof(scene)) ||
-        !gui_load_scene(app, island, scene)) {
-        app_destroy(app);
-        free(app);
-        return 1;
+    bool is_title = (scene_spec && ascii_ieq(scene_spec, "title"));
+    if (is_title) {
+        app->screen = POP_GUI_SCREEN_TITLE;
+    } else {
+        app->screen = POP_GUI_SCREEN_WORLD;
+        char island[64];
+        char scene[128];
+        if (!parse_scene_spec(scene_spec, island, sizeof(island), scene, sizeof(scene)) ||
+            !gui_load_scene(app, island, scene)) {
+            app_destroy(app);
+            free(app);
+            return 1;
+        }
     }
 
     cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, POP_WIN_W, POP_WIN_H);
@@ -5402,9 +6224,14 @@ int pop_gui_screenshot(const char *assets_dir,
         return 1;
     }
 
-    printf("rendered %s/%s (%zu layers, %zu NPCs) -> %s (%dx%d)\n",
-           app->island, app->scene_name, app->layer_count,
-           app->engine.npc_count, out_png, POP_WIN_W, POP_WIN_H);
+    if (is_title) {
+        printf("rendered title (quickPick, %zu characters) -> %s (%dx%d)\n",
+               app->quickpick_count, out_png, POP_WIN_W, POP_WIN_H);
+    } else {
+        printf("rendered %s/%s (%zu layers, %zu NPCs) -> %s (%dx%d)\n",
+               app->island, app->scene_name, app->layer_count,
+               app->engine.npc_count, out_png, POP_WIN_W, POP_WIN_H);
+    }
 
     app_destroy(app);
     free(app);
@@ -5419,7 +6246,7 @@ static void on_window_destroy(GtkWidget *w, gpointer ud) {
     }
 }
 
-int pop_gui_run(const char *assets_dir, const char *initial_scene) {
+int pop_gui_run(const char *assets_dir, const char *initial_scene, bool start_at_title) {
     int dummy_argc = 0;
     char **dummy_argv = NULL;
     if (!gtk_init_check(&dummy_argc, &dummy_argv)) {
@@ -5457,14 +6284,22 @@ int pop_gui_run(const char *assets_dir, const char *initial_scene) {
     g_signal_connect(app->canvas, "enter-notify-event", G_CALLBACK(on_enter_notify), app);
     g_signal_connect(app->canvas, "leave-notify-event", G_CALLBACK(on_leave_notify), app);
 
-    char island[64];
-    char scene[128];
-    if (!parse_scene_spec(initial_scene, island, sizeof(island), scene, sizeof(scene)) ||
-        !gui_load_scene(app, island, scene)) {
-        gtk_widget_destroy(app->window);
-        app_destroy(app);
-        free(app);
-        return 1;
+    if (start_at_title || (initial_scene && ascii_ieq(initial_scene, "title"))) {
+        app->screen = POP_GUI_SCREEN_TITLE;
+        snprintf(app->pending_island, sizeof(app->pending_island), "hub");
+        snprintf(app->pending_scene, sizeof(app->pending_scene), "homeHub");
+        gtk_window_set_title(GTK_WINDOW(app->window), "PoppyTroppy - Pick A Character");
+    } else {
+        app->screen = POP_GUI_SCREEN_WORLD;
+        char island[64];
+        char scene[128];
+        if (!parse_scene_spec(initial_scene, island, sizeof(island), scene, sizeof(scene)) ||
+            !gui_load_scene(app, island, scene)) {
+            gtk_widget_destroy(app->window);
+            app_destroy(app);
+            free(app);
+            return 1;
+        }
     }
 
     guint timer_id = g_timeout_add(16, on_tick, app);
