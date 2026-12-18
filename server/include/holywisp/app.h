@@ -158,6 +158,7 @@ typedef struct hw_app_module {
 } hw_app_module;
 
 typedef const hw_app_module *(*hw_app_module_entry_fn)(void);
+typedef int (*hw_app_health_fn)(void *state, char *detail, size_t detail_cap);
 
 #ifdef __cplusplus
 }
