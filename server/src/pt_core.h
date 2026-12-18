@@ -36,6 +36,7 @@ void pt_params_free(Params *ps);
 
 PtCore *pt_core_create(const char *db_path, const char *snap_dir, char *err, size_t err_cap);
 int     pt_core_reload(PtCore *core, char *err, size_t err_cap);
+int     pt_core_health(PtCore *core, char *detail, size_t detail_cap);
 void    pt_core_destroy(PtCore *core);
 
 void    pt_core_handle_api(PtCore *core, const char *path, const Params *ps,

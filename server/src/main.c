@@ -797,6 +797,60 @@ int pt_core_reload(PtCore *core, char *err, size_t err_cap) {
     return 0;
 }
 
+int pt_core_health(PtCore *core, char *detail, size_t detail_cap) {
+    if (!core) {
+        if (detail && detail_cap) snprintf(detail, detail_cap, "null state");
+        return -1;
+    }
+
+    int64_t user_count = 0;
+    bool db_ok = false;
+    char db_err[96] = "unknown";
+
+    pthread_mutex_lock(&core->db_mu);
+    if (!core->db) {
+        snprintf(db_err, sizeof(db_err), "closed");
+    } else {
+        sqlite3_stmt *st = NULL;
+        if (sqlite3_prepare_v2(core->db, "SELECT COUNT(*) FROM users", -1, &st, NULL) == SQLITE_OK) {
+            if (sqlite3_step(st) == SQLITE_ROW) {
+                user_count = sqlite3_column_int64(st, 0);
+                db_ok = true;
+            } else {
+                snprintf(db_err, sizeof(db_err), "%s", sqlite3_errmsg(core->db));
+            }
+            sqlite3_finalize(st);
+        } else {
+            snprintf(db_err, sizeof(db_err), "%s", sqlite3_errmsg(core->db));
+        }
+    }
+    pthread_mutex_unlock(&core->db_mu);
+
+    if (!db_ok) {
+        if (detail && detail_cap) {
+            snprintf(detail, detail_cap, "db=error err=%s", db_err);
+        }
+        return -1;
+    }
+
+    pthread_rwlock_rdlock(&core->snap_rwlock);
+    bool snaps_alloc = (core->snap_avatar_parts.data != NULL &&
+                        core->snap_redeemable.data != NULL &&
+                        core->snap_npcs.data != NULL);
+    size_t store_items = core->store_item_count;
+    pthread_rwlock_unlock(&core->snap_rwlock);
+
+    bool snap_dir_ok = (core->snap_dir[0] != '\0' && access(core->snap_dir, R_OK | X_OK) == 0);
+    int rc = (snaps_alloc && snap_dir_ok) ? 0 : 1;
+
+    if (detail && detail_cap) {
+        snprintf(detail, detail_cap, "db=ok users=%lld store_items=%zu snaps=%s",
+                 (long long)user_count, store_items,
+                 !snaps_alloc ? "unloaded" : (snap_dir_ok ? "ok" : "fallback"));
+    }
+    return rc;
+}
+
 void pt_core_destroy(PtCore *core) {
     if (!core) return;
     pthread_rwlock_wrlock(&core->snap_rwlock);

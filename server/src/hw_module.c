@@ -367,3 +367,7 @@ static const hw_app_module g_poppytroppy_module = {
 const hw_app_module *hw_app_module_v1(void) {
     return &g_poppytroppy_module;
 }
+
+int hw_app_health_v1(void *state, char *detail, size_t detail_cap) {
+    return pt_core_health((PtCore *)state, detail, detail_cap);
+}

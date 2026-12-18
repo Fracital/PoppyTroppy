@@ -766,6 +766,21 @@ int main(void) {
         }
     }
 
+    /* 2b. Optional holyWisp deep health probe (hw_app_health_v1) */
+    {
+        void *hsym = dlsym(dl, "hw_app_health_v1");
+        CHECK(hsym != NULL, "dlsym hw_app_health_v1 found");
+        hw_app_health_fn hfn;
+        memcpy(&hfn, &hsym, sizeof(hfn));
+        char detail[256] = "";
+        CHECK(hfn(NULL, detail, sizeof(detail)) == -1 && strstr(detail, "null state") != NULL,
+              "hw_app_health_v1(NULL) -> -1 unhealthy");
+        memset(detail, 0, sizeof(detail));
+        CHECK(hfn(state, detail, sizeof(detail)) == 0 && strstr(detail, "db=ok") != NULL &&
+              strstr(detail, "snaps=ok") != NULL,
+              "hw_app_health_v1(state) -> 0 healthy");
+    }
+
     /* 7. destroy + dlclose */
     mod->destroy(state);
     CHECK(dlclose(dl) == 0, "dlclose succeeded");
