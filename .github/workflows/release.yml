@@ -22,7 +22,7 @@ jobs:
       matrix:
         include:
           - target: linux-x64
-            os: ubuntu-latest
+            os: ubuntu-24.04
             archive: poppytroppy-linux-x64.tar.gz
           - target: linux-arm64
             os: ubuntu-24.04-arm
