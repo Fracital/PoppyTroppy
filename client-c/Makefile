@@ -70,6 +70,10 @@ all: $(TARGET) $(LEGACY_TARGET)
 install: $(TARGET)
 	mkdir -p $(PREFIX)/bin
 	install -m755 $(TARGET) $(PREFIX)/bin/$(TARGET)
+	@if [ -z "$(EXE)" ]; then \
+	  mkdir -p $(PREFIX)/share/bash-completion/completions; \
+	  ./$(TARGET) completion bash > $(PREFIX)/share/bash-completion/completions/poppytroppy; \
+	fi
 
 $(TARGET): $(OBJS)
 	$(CC) $(CFLAGS) -o $@ $(OBJS) $(LDFLAGS)

@@ -6,6 +6,7 @@
 #endif
 
 #include "pop_update.h"
+#include "pop_cli.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -1326,6 +1327,7 @@ int pop_update_cmd(bool check_only, bool force) {
         return 1;
     }
 
+    (void)pop_cli_install_bash_completion(NULL, 0);
     printf("updated poppytroppy: %s -> %s (sha256 verified)\n", POP_VERSION, manifest.version);
     return 0;
 }
@@ -1372,6 +1374,7 @@ void pop_update_auto_check(void) {
         return;
     }
     if (perform_download_and_install(&manifest, allow_http, true)) {
+        (void)pop_cli_install_bash_completion(NULL, 0);
         printf("poppytroppy: updated %s -> %s (restart to use new version)\n",
                POP_VERSION, manifest.version);
     }

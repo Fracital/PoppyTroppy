@@ -148,6 +148,14 @@ mv -f "$INSTALL_DIR/poppytroppy.tmp" "$INSTALL_DIR/poppytroppy"
 
 printf 'Installed poppytroppy to %s/poppytroppy\n' "$INSTALL_DIR"
 
+COMP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions"
+if mkdir -p "$COMP_DIR" 2>/dev/null && "$INSTALL_DIR/poppytroppy" completion bash > "$COMP_DIR/poppytroppy.tmp" 2>/dev/null; then
+    mv -f "$COMP_DIR/poppytroppy.tmp" "$COMP_DIR/poppytroppy"
+    printf 'Installed bash completion to %s/poppytroppy\n' "$COMP_DIR"
+else
+    rm -f "$COMP_DIR/poppytroppy.tmp" 2>/dev/null || true
+fi
+
 case ":$PATH:" in
     *":$INSTALL_DIR:"*) ;;
     *)

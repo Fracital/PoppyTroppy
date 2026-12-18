@@ -47,6 +47,12 @@ int pop_cli_cmd_play(pop_arena_t *arena, const char *assets_dir, const char *ini
 /* Legacy single-scene summary check used by poppytroppy-client. */
 int pop_cli_run_legacy_check(pop_arena_t *arena, const char *bundle_path);
 
+/* Print shell completion script ("bash" or "zsh"), or install it ("install"). */
+int pop_cli_cmd_completion(const char *shell);
+
+/* Write bash completion file to user bash-completion dir (POSIX only). */
+bool pop_cli_install_bash_completion(char *out_path, size_t out_cap);
+
 /* Print CLI usage help. */
 void pop_cli_print_usage(const char *prog);
 

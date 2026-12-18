@@ -100,6 +100,11 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    if (argc >= 2 && strcmp(argv[1], "completion") == 0) {
+        const char *shell = (argc >= 3) ? argv[2] : "bash";
+        return pop_cli_cmd_completion(shell);
+    }
+
     if (argc >= 2 && strcmp(argv[1], "update") == 0) {
         bool check_only = false;
         bool force = false;

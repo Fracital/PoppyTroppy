@@ -1855,6 +1855,168 @@ int pop_cli_cmd_play(pop_arena_t *arena, const char *assets_dir, const char *ini
     return 0;
 }
 
+static void write_bash_completion(FILE *out) {
+    static const char *const script =
+        "# bash completion for poppytroppy\n"
+        "_poppytroppy_completions() {\n"
+        "    local cur prev\n"
+        "    cur=\"${COMP_WORDS[COMP_CWORD]}\"\n"
+        "    prev=\"\"\n"
+        "    if [ \"$COMP_CWORD\" -gt 0 ]; then\n"
+        "        prev=\"${COMP_WORDS[COMP_CWORD-1]}\"\n"
+        "    fi\n"
+        "\n"
+        "    local subcmds=\"play inspect verify-all playthrough update version completion help\"\n"
+        "    local top_flags=\"--scene --assets --tui --no-update --screenshot --version --help\"\n"
+        "    local islands=\"all hub jadeScarab fairytale goofball deepDive1 deepDive2 survival1 survival2 survival3 survival4 con1 con2 con3 arab1 arab2 time myth carrot timmy prison\"\n"
+        "    local scenes=\"title hub/homeHub hub/baronDeck hub/starcade clubhouse/clubhouse jadeScarab/mainStreet fairytale/mainStreet goofball/mainStreet deepDive1/ship deepDive2/pipeRoom survival1/woods survival2/fishingHole survival3/radioTower survival4/grounds con1/center con2/expo con3/hq arab1/bazaar arab2/entrance time/mainStreet myth/mainStreet carrot/mainStreet timmy/mainStreet prison/mainStreet\"\n"
+        "\n"
+        "    case \"$prev\" in\n"
+        "        --scene)\n"
+        "            COMPREPLY=( $(compgen -W \"$scenes\" -- \"$cur\") )\n"
+        "            return 0\n"
+        "            ;;\n"
+        "        --assets)\n"
+        "            COMPREPLY=( $(compgen -d -- \"$cur\") )\n"
+        "            return 0\n"
+        "            ;;\n"
+        "        --screenshot)\n"
+        "            COMPREPLY=( $(compgen -f -- \"$cur\") )\n"
+        "            return 0\n"
+        "            ;;\n"
+        "    esac\n"
+        "\n"
+        "    if [ \"$COMP_CWORD\" -eq 1 ]; then\n"
+        "        COMPREPLY=( $(compgen -W \"$subcmds $top_flags\" -- \"$cur\") )\n"
+        "        return 0\n"
+        "    fi\n"
+        "\n"
+        "    case \"${COMP_WORDS[1]}\" in\n"
+        "        playthrough)\n"
+        "            if [ \"$COMP_CWORD\" -eq 2 ]; then\n"
+        "                COMPREPLY=( $(compgen -W \"$islands\" -- \"$cur\") )\n"
+        "            else\n"
+        "                COMPREPLY=( $(compgen -W \"--assets\" -- \"$cur\") )\n"
+        "            fi\n"
+        "            ;;\n"
+        "        play)\n"
+        "            COMPREPLY=( $(compgen -W \"--scene --assets\" -- \"$cur\") )\n"
+        "            ;;\n"
+        "        verify-all)\n"
+        "            COMPREPLY=( $(compgen -W \"--assets\" -- \"$cur\") )\n"
+        "            ;;\n"
+        "        update)\n"
+        "            COMPREPLY=( $(compgen -W \"--check --force\" -- \"$cur\") )\n"
+        "            ;;\n"
+        "        completion)\n"
+        "            COMPREPLY=( $(compgen -W \"bash zsh install\" -- \"$cur\") )\n"
+        "            ;;\n"
+        "        inspect)\n"
+        "            COMPREPLY=( $(compgen -f -- \"$cur\") )\n"
+        "            ;;\n"
+        "        --*)\n"
+        "            COMPREPLY=( $(compgen -W \"$top_flags\" -- \"$cur\") )\n"
+        "            ;;\n"
+        "    esac\n"
+        "}\n"
+        "complete -F _poppytroppy_completions poppytroppy\n";
+    fputs(script, out);
+}
+
+#ifndef _WIN32
+static bool ensure_dir_chain(const char *dir) {
+    if (!dir || !dir[0]) {
+        return false;
+    }
+    char tmp[POP_PATH_MAX];
+    size_t len = strlen(dir);
+    if (len >= sizeof(tmp)) {
+        return false;
+    }
+    memcpy(tmp, dir, len + 1);
+    for (size_t i = 1; i < len; i++) {
+        if (tmp[i] == '/') {
+            tmp[i] = '\0';
+            (void)mkdir(tmp, 0755);
+            tmp[i] = '/';
+        }
+    }
+    (void)mkdir(tmp, 0755);
+    struct stat st;
+    return stat(tmp, &st) == 0 && S_ISDIR(st.st_mode);
+}
+#endif
+
+bool pop_cli_install_bash_completion(char *out_path, size_t out_cap) {
+#ifdef _WIN32
+    (void)out_path;
+    (void)out_cap;
+    return false;
+#else
+    char dir[POP_PATH_MAX];
+    const char *xdg = getenv("XDG_DATA_HOME");
+    if (xdg && xdg[0]) {
+        int n = snprintf(dir, sizeof(dir), "%s/bash-completion/completions", xdg);
+        if (n <= 0 || (size_t)n >= sizeof(dir)) {
+            return false;
+        }
+    } else {
+        const char *home = getenv("HOME");
+        if (!home || !home[0]) {
+            return false;
+        }
+        int n = snprintf(dir, sizeof(dir), "%s/.local/share/bash-completion/completions", home);
+        if (n <= 0 || (size_t)n >= sizeof(dir)) {
+            return false;
+        }
+    }
+    if (!ensure_dir_chain(dir)) {
+        return false;
+    }
+    char dst[POP_PATH_MAX];
+    int dn = snprintf(dst, sizeof(dst), "%s/poppytroppy", dir);
+    if (dn <= 0 || (size_t)dn >= sizeof(dst)) {
+        return false;
+    }
+    FILE *fp = fopen(dst, "w");
+    if (!fp) {
+        return false;
+    }
+    write_bash_completion(fp);
+    if (fclose(fp) != 0) {
+        return false;
+    }
+    if (out_path && out_cap > 0) {
+        snprintf(out_path, out_cap, "%s", dst);
+    }
+    return true;
+#endif
+}
+
+int pop_cli_cmd_completion(const char *shell) {
+    if (!shell || !shell[0] || strcmp(shell, "bash") == 0) {
+        write_bash_completion(stdout);
+        return 0;
+    }
+    if (strcmp(shell, "zsh") == 0) {
+        puts("#compdef poppytroppy");
+        puts("autoload -U +X bashcompinit && bashcompinit");
+        write_bash_completion(stdout);
+        return 0;
+    }
+    if (strcmp(shell, "install") == 0) {
+        char installed[POP_PATH_MAX];
+        if (!pop_cli_install_bash_completion(installed, sizeof(installed))) {
+            fprintf(stderr, "error: failed to install bash completion\n");
+            return 1;
+        }
+        printf("installed bash completion to %s\n", installed);
+        return 0;
+    }
+    fprintf(stderr, "usage: poppytroppy completion [bash|zsh|install]\n");
+    return 1;
+}
+
 void pop_cli_print_usage(const char *prog) {
     printf("Usage:\n");
     printf("  %s [--scene <island/scene>] [--assets <dir>] [--tui] [--no-update]\n", prog);
@@ -1863,6 +2025,7 @@ void pop_cli_print_usage(const char *prog) {
     printf("  %s verify-all [--assets <dir>]\n", prog);
     printf("  %s playthrough <island|all> [--assets <dir>]\n", prog);
     printf("  %s play [--assets <dir>] [--scene hub/homeHub]\n", prog);
+    printf("  %s completion [bash|zsh|install]\n", prog);
     printf("  %s update [--check] [--force]\n", prog);
     printf("  %s version | --version | -v\n", prog);
     printf("  %s <bundle.xml> [bundle2.xml ...]   (legacy scene summary)\n", prog);

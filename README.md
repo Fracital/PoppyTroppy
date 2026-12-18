@@ -27,6 +27,8 @@ poppytroppy update
 
 Set `POPPYTROPPY_INSTALL_DIR` before running the installer to override the default destination (`$HOME/.local/bin` on Linux/macOS, `%LOCALAPPDATA%\PoppyTroppy\bin` on Windows).
 
+On Linux/macOS, `install.sh` and `poppytroppy update` also install bash completion to `~/.local/share/bash-completion/completions/poppytroppy` (`poppytroppy completion bash|zsh|install` prints or installs it manually).
+
 ## Components
 
 - `server/poppytroppy-server`: C11 + SQLite3 backend server (default bind `0.0.0.0:8788`). Implements `game.managers.ServerCallManager` HTTP/1.1 endpoints and an RFC 6455 WebSocket SmartFoxServer 2X (SFS2X) binary multiplayer server on `/BlueBox/websocket`.
