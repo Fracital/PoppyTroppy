@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#include "pop_assets.h"
 #include "pop_cli.h"
 #include "pop_engine.h"
 
@@ -326,6 +327,31 @@ bool pop_cli_resolve_bundle_path(const char *assets_dir,
                     memcpy(out_path, alt, alen + 1);
                     return true;
                 }
+            }
+        }
+    }
+
+    /* Fall back to on-demand HTTP cache when the bundle is not yet on disk. */
+    char asset_rel[POP_PATH_MAX];
+    int rn = snprintf(asset_rel, sizeof(asset_rel),
+                      "resources/data/scenes/%s/%s.bundle.xml", island, scene);
+    if (rn > 0 && (size_t)rn < sizeof(asset_rel) &&
+        pop_assets_ensure_file(assets_dir, asset_rel, out_path, out_cap)) {
+        return true;
+    }
+
+    if (strcmp(island, "hub") == 0 && strchr(scene, '/') == NULL) {
+        static const char *const sidequest_dirs[] = {
+            "hub/sidequests/baron_event",
+            "hub/sidequests/winter_event"
+        };
+        for (size_t i = 0; i < sizeof(sidequest_dirs) / sizeof(sidequest_dirs[0]); i++) {
+            int m = snprintf(asset_rel, sizeof(asset_rel),
+                             "resources/data/scenes/%s/%s.bundle.xml",
+                             sidequest_dirs[i], scene);
+            if (m > 0 && (size_t)m < sizeof(asset_rel) &&
+                pop_assets_ensure_file(assets_dir, asset_rel, out_path, out_cap)) {
+                return true;
             }
         }
     }

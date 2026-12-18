@@ -2,6 +2,7 @@
 
 #include "pop_gui.h"
 #include "pop_arena.h"
+#include "pop_assets.h"
 #include "pop_avatar.h"
 #include "pop_cli.h"
 #include "pop_engine.h"
@@ -856,6 +857,7 @@ static void open_award_popup(pop_gui_app_t *app, const char *item_id, const char
                          "%s/resources/assets/items/store/item%s.zip",
                          app->assets_dir, app->award.item_id);
         if (n > 0 && (size_t)n < sizeof(zip_path)) {
+            (void)pop_assets_ensure_path(app->assets_dir, zip_path);
             app->award.card_art = load_zip_png_surface(zip_path);
         }
     }
@@ -865,6 +867,7 @@ static void open_award_popup(pop_gui_app_t *app, const char *item_id, const char
                           "%s/resources/assets/ui/awardItems/awardItemsPopup.zip",
                           app->assets_dir);
         if (pn > 0 && (size_t)pn < sizeof(popup_zip)) {
+            (void)pop_assets_ensure_path(app->assets_dir, popup_zip);
             app->award.popup_atlas = load_zip_png_surface(popup_zip);
         }
     }
@@ -1009,6 +1012,7 @@ static const pop_part_entry_t *part_cache_get(pop_gui_app_t *app,
         return NULL;
     }
 
+    (void)pop_assets_ensure_path(app->assets_dir, zip_path);
     pop_zip_t z;
     if (!pop_zip_open(zip_path, &z)) {
         return NULL;
@@ -1167,7 +1171,8 @@ static bool load_layer_from_zip(pop_gui_app_t *app,
                                 const char *asset_dir,
                                 const char *stem,
                                 float rate,
-                                bool is_front) {
+                                bool is_front,
+                                bool fetch_standalone) {
     if (app->layer_count >= POP_GUI_MAX_LAYERS || !stem[0] || is_hit_layer_stem(stem)) {
         return false;
     }
@@ -1210,6 +1215,9 @@ static bool load_layer_from_zip(pop_gui_app_t *app,
     int n = snprintf(zip_path, sizeof(zip_path), "%s/%s.zip", asset_dir, stem);
     if (n <= 0 || (size_t)n >= sizeof(zip_path)) {
         return false;
+    }
+    if (fetch_standalone) {
+        (void)pop_assets_ensure_path(app->assets_dir, zip_path);
     }
     pop_zip_t szip;
     if (!pop_zip_open(zip_path, &szip)) {
@@ -1377,6 +1385,7 @@ static void load_movieclip_npcs_from_xml(pop_gui_app_t *app,
                     continue;
                 }
 
+                (void)pop_assets_ensure_path(app->assets_dir, zip_path);
                 pop_zip_t z;
                 if (!pop_zip_open(zip_path, &z)) {
                     continue;
@@ -1418,6 +1427,7 @@ static void load_movieclip_npcs_from_xml(pop_gui_app_t *app,
 
 static bool try_load_item_zip(pop_gui_app_t *app, const char *zip_path,
                               pop_scene_item_art_t *out) {
+    (void)pop_assets_ensure_path(app->assets_dir, zip_path);
     pop_zip_t z;
     if (!pop_zip_open(zip_path, &z)) {
         return false;
@@ -1664,7 +1674,12 @@ static void start_scene_music(pop_gui_app_t *app, const char *xml, size_t xml_le
         n = snprintf(mp3_path, sizeof(mp3_path), "%s/resources/sound/music/%s",
                      app->assets_dir, fname);
     }
-    if (n <= 0 || (size_t)n >= sizeof(mp3_path) || access(mp3_path, R_OK) != 0) {
+    if (n <= 0 || (size_t)n >= sizeof(mp3_path)) {
+        stop_scene_music(app);
+        return;
+    }
+    (void)pop_assets_ensure_path(app->assets_dir, mp3_path);
+    if (access(mp3_path, R_OK) != 0) {
         stop_scene_music(app);
         return;
     }
@@ -1839,6 +1854,7 @@ static bool build_hit_mask_from_gaf(pop_gui_app_t *app,
     if (!parsed && asset_dir && asset_dir[0]) {
         char zip_path[POP_GUI_PATH_MAX + 32];
         snprintf(zip_path, sizeof(zip_path), "%s/bitmap_hits.zip", asset_dir);
+        (void)pop_assets_ensure_path(app->assets_dir, zip_path);
         pop_zip_t szip;
         if (pop_zip_open(zip_path, &szip)) {
             const pop_zip_entry_t *pe = zip_find_atlas_png(&szip);
@@ -2164,6 +2180,7 @@ static bool gui_load_scene(pop_gui_app_t *app, const char *island, const char *s
     if (derive_asset_dir_from_bundle(app->assets_dir, bundle_path, asset_dir, sizeof(asset_dir))) {
         char bzip_path[POP_GUI_PATH_MAX + 32];
         snprintf(bzip_path, sizeof(bzip_path), "%s/bundle.zip", asset_dir);
+        (void)pop_assets_ensure_path(app->assets_dir, bzip_path);
 
         pop_zip_t bzip;
         bool has_bzip = pop_zip_open(bzip_path, &bzip);
@@ -2198,7 +2215,7 @@ static bool gui_load_scene(pop_gui_app_t *app, const char *island, const char *s
             if (ascii_ieq(stem, "clouds") && fabsf(rate - 1.0f) < 0.001f) {
                 rate = 0.55f;
             }
-            load_layer_from_zip(app, has_bzip ? &bzip : NULL, asset_dir, stem, rate, is_front);
+            load_layer_from_zip(app, has_bzip ? &bzip : NULL, asset_dir, stem, rate, is_front, true);
         }
 
         /* Load standard GAF layers present in bundle.zip if omitted in XML. */
@@ -2210,7 +2227,7 @@ static bool gui_load_scene(pop_gui_app_t *app, const char *island, const char *s
             const char *stem = k_default_layers[i];
             bool is_front = ascii_ieq(stem, "foreground");
             float rate = ascii_ieq(stem, "clouds") ? 0.55f : 1.0f;
-            load_layer_from_zip(app, has_bzip ? &bzip : NULL, asset_dir, stem, rate, is_front);
+            load_layer_from_zip(app, has_bzip ? &bzip : NULL, asset_dir, stem, rate, is_front, !has_bzip);
         }
 
         load_scene_item_art(app, asset_dir);
@@ -3348,6 +3365,7 @@ static cairo_surface_t *get_island_thumb(pop_gui_app_t *app, size_t idx) {
         return NULL;
     }
 
+    (void)pop_assets_ensure_path(app->assets_dir, zip_path);
     pop_zip_t z;
     if (!pop_zip_open(zip_path, &z)) {
         return NULL;
@@ -5183,7 +5201,9 @@ static gboolean on_key_press(GtkWidget *widget, GdkEventKey *ev, gpointer user_d
             } else if (app->menu_open) {
                 app->menu_open = false;
             } else {
-                gtk_main_quit();
+                if (gtk_main_level() > 0) {
+                    gtk_main_quit();
+                }
             }
             return TRUE;
         default:
@@ -5264,6 +5284,7 @@ static bool app_init(pop_gui_app_t *app, const char *assets_dir, bool screenshot
         snprintf(rig_path, sizeof(rig_path),
                  "%s/resources/data/entity/character/variants/human.bundle.xml",
                  app->assets_dir);
+        (void)pop_assets_ensure_path(app->assets_dir, rig_path);
         size_t rlen = 0;
         uint8_t *rbytes = read_whole_file(rig_path, 1024u * 1024u, &rlen);
         if (rbytes) {
@@ -5282,6 +5303,7 @@ static bool app_init(pop_gui_app_t *app, const char *assets_dir, bool screenshot
         snprintf(nav_path, sizeof(nav_path),
                  "%s/resources/data/entity/character/animation/human/navigation.bundle.xml",
                  app->assets_dir);
+        (void)pop_assets_ensure_path(app->assets_dir, nav_path);
         size_t nlen = 0;
         uint8_t *nbytes = read_whole_file(nav_path, 2u * 1024u * 1024u, &nlen);
         if (nbytes) {
@@ -5296,6 +5318,7 @@ static bool app_init(pop_gui_app_t *app, const char *assets_dir, bool screenshot
         snprintf(qp_path, sizeof(qp_path),
                  "%s/resources/data/scenes/start/quickPick/npcs.xml",
                  app->assets_dir);
+        (void)pop_assets_ensure_path(app->assets_dir, qp_path);
         size_t qlen = 0;
         uint8_t *qbytes = read_whole_file(qp_path, 1024u * 1024u, &qlen);
         if (qbytes) {
@@ -5388,6 +5411,14 @@ int pop_gui_screenshot(const char *assets_dir,
     return 0;
 }
 
+static void on_window_destroy(GtkWidget *w, gpointer ud) {
+    (void)w;
+    (void)ud;
+    if (gtk_main_level() > 0) {
+        gtk_main_quit();
+    }
+}
+
 int pop_gui_run(const char *assets_dir, const char *initial_scene) {
     int dummy_argc = 0;
     char **dummy_argv = NULL;
@@ -5416,7 +5447,7 @@ int pop_gui_run(const char *assets_dir, const char *initial_scene) {
                           GDK_LEAVE_NOTIFY_MASK);
     gtk_container_add(GTK_CONTAINER(app->window), app->canvas);
 
-    g_signal_connect(app->window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
+    g_signal_connect(app->window, "destroy", G_CALLBACK(on_window_destroy), NULL);
     g_signal_connect(app->window, "key-press-event", G_CALLBACK(on_key_press), app);
     g_signal_connect(app->window, "key-release-event", G_CALLBACK(on_key_release), app);
     g_signal_connect(app->canvas, "realize", G_CALLBACK(on_canvas_realize), app);

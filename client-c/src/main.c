@@ -1,4 +1,5 @@
 #include "pop_arena.h"
+#include "pop_assets.h"
 #include "pop_cli.h"
 #include "pop_update.h"
 #ifdef POP_HAVE_GTK3
@@ -31,13 +32,6 @@ static const char *resolve_default_assets(char *buf, size_t cap) {
             return buf;
         }
     }
-    const char *local_app = getenv("LOCALAPPDATA");
-    if (local_app && local_app[0]) {
-        int n = snprintf(buf, cap, "%s\\PoppyTroppy\\assets", local_app);
-        if (n > 0 && (size_t)n < cap && dir_exists(buf)) {
-            return buf;
-        }
-    }
 #else
     const char *home = getenv("HOME");
     if (home && home[0]) {
@@ -47,6 +41,10 @@ static const char *resolve_default_assets(char *buf, size_t cap) {
         }
     }
 #endif
+    const char *cache_dir = pop_assets_default_cache_dir(buf, cap);
+    if (cache_dir && cache_dir[0]) {
+        return cache_dir;
+    }
     return POP_CLI_DEFAULT_ASSETS;
 }
 

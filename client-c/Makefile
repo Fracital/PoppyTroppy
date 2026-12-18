@@ -41,8 +41,8 @@ LDFLAGS := -lm
 
 TARGET        := poppytroppy$(EXE)
 LEGACY_TARGET := poppytroppy-client$(EXE)
-SRCS          := src/pop_arena.c src/pop_xml.c src/pop_scene.c src/pop_engine.c src/pop_cli.c src/pop_update.c src/main.c
-HDRS          := include/pop_arena.h include/pop_xml.h include/pop_scene.h include/pop_engine.h include/pop_cli.h include/pop_update.h
+SRCS          := src/pop_arena.c src/pop_xml.c src/pop_scene.c src/pop_engine.c src/pop_assets.c src/pop_cli.c src/pop_update.c src/main.c
+HDRS          := include/pop_arena.h include/pop_xml.h include/pop_scene.h include/pop_engine.h include/pop_assets.h include/pop_cli.h include/pop_update.h
 
 GTK_PKGS := gtk+-3.0 cairo libpng zlib
 ifneq (,$(filter macos-% windows-%,$(POP_PLATFORM)))
