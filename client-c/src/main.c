@@ -1,5 +1,6 @@
 #include "pop_arena.h"
 #include "pop_cli.h"
+#include "pop_update.h"
 #ifdef POP_HAVE_GTK3
 #include "pop_gui.h"
 #endif
@@ -9,22 +10,43 @@
 #include <string.h>
 #include <sys/stat.h>
 
+static bool dir_exists(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
 static const char *resolve_default_assets(char *buf, size_t cap) {
     const char *env = getenv("POPPYTROPPY_ASSETS");
     if (env && env[0]) {
         return env;
     }
-    struct stat st;
-    if (stat(POP_CLI_DEFAULT_ASSETS, &st) == 0 && S_ISDIR(st.st_mode)) {
+    if (dir_exists(POP_CLI_DEFAULT_ASSETS)) {
         return POP_CLI_DEFAULT_ASSETS;
     }
-    const char *home = getenv("HOME");
-    if (home && home[0]) {
-        int n = snprintf(buf, cap, "%s/src/poppytroppy/archive/www.poptropica.com/cmg/play", home);
-        if (n > 0 && (size_t)n < cap && stat(buf, &st) == 0 && S_ISDIR(st.st_mode)) {
+#ifdef _WIN32
+    const char *user_profile = getenv("USERPROFILE");
+    if (user_profile && user_profile[0]) {
+        int n = snprintf(buf, cap, "%s\\src\\poppytroppy\\archive\\www.poptropica.com\\cmg\\play", user_profile);
+        if (n > 0 && (size_t)n < cap && dir_exists(buf)) {
             return buf;
         }
     }
+    const char *local_app = getenv("LOCALAPPDATA");
+    if (local_app && local_app[0]) {
+        int n = snprintf(buf, cap, "%s\\PoppyTroppy\\assets", local_app);
+        if (n > 0 && (size_t)n < cap && dir_exists(buf)) {
+            return buf;
+        }
+    }
+#else
+    const char *home = getenv("HOME");
+    if (home && home[0]) {
+        int n = snprintf(buf, cap, "%s/src/poppytroppy/archive/www.poptropica.com/cmg/play", home);
+        if (n > 0 && (size_t)n < cap && dir_exists(buf)) {
+            return buf;
+        }
+    }
+#endif
     return POP_CLI_DEFAULT_ASSETS;
 }
 
@@ -32,9 +54,12 @@ static bool prog_is_legacy_client(const char *argv0) {
     if (!argv0) {
         return false;
     }
-    const char *slash = strrchr(argv0, '/');
+    const char *s1 = strrchr(argv0, '/');
+    const char *s2 = strrchr(argv0, '\\');
+    const char *slash = (s1 && s2) ? (s1 > s2 ? s1 : s2) : (s1 ? s1 : s2);
     const char *base = slash ? (slash + 1) : argv0;
-    return strcmp(base, "poppytroppy-client") == 0;
+    return strcmp(base, "poppytroppy-client") == 0 ||
+           strcmp(base, "poppytroppy-client.exe") == 0;
 }
 
 static bool has_gui_display(void) {
@@ -50,7 +75,8 @@ static bool is_launch_flag(const char *arg) {
     return strcmp(arg, "--scene") == 0 ||
            strcmp(arg, "--assets") == 0 ||
            strcmp(arg, "--tui") == 0 ||
-           strcmp(arg, "--screenshot") == 0;
+           strcmp(arg, "--screenshot") == 0 ||
+           strcmp(arg, "--no-update") == 0;
 }
 
 int main(int argc, char **argv) {
@@ -58,6 +84,8 @@ int main(int argc, char **argv) {
         "/home/dev/src/poppytroppy/archive/www.poptropica.com/cmg/play/resources/data/scenes/carrot/mainStreet.bundle.xml",
         "/home/dev/src/poppytroppy/archive/www.poptropica.com/cmg/play/resources/data/scenes/hub/homeHub.bundle.xml"
     };
+
+    pop_update_cleanup_old();
 
     const char *prog = (argc > 0 && argv[0]) ? argv[0] : "poppytroppy";
 
@@ -67,15 +95,39 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    if (argc >= 2 && (strcmp(argv[1], "version") == 0 ||
+                      strcmp(argv[1], "--version") == 0 ||
+                      strcmp(argv[1], "-v") == 0)) {
+        pop_update_print_version();
+        return 0;
+    }
+
+    if (argc >= 2 && strcmp(argv[1], "update") == 0) {
+        bool check_only = false;
+        bool force = false;
+        for (int i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--check") == 0) {
+                check_only = true;
+            } else if (strcmp(argv[i], "--force") == 0) {
+                force = true;
+            } else {
+                fprintf(stderr, "error: unknown option for update: %s\n", argv[i]);
+                return 1;
+            }
+        }
+        return pop_update_cmd(check_only, force);
+    }
+
     char assets_buf[512];
     const char *default_assets = resolve_default_assets(assets_buf, sizeof(assets_buf));
 
-    /* Top-level interactive launch: `poppytroppy` with no args, or --scene/--tui/--screenshot. */
+    /* Top-level interactive launch: `poppytroppy` with no args, or --scene/--tui/--screenshot/--no-update. */
     if (!prog_is_legacy_client(prog) && (argc == 1 || is_launch_flag(argv[1]))) {
         const char *assets_dir = default_assets;
         const char *initial_scene = "hub/homeHub";
         const char *screenshot_path = NULL;
         bool force_tui = false;
+        bool no_update = false;
 
         for (int i = 1; i < argc; i++) {
             if (strcmp(argv[i], "--scene") == 0 && i + 1 < argc) {
@@ -84,6 +136,8 @@ int main(int argc, char **argv) {
                 assets_dir = argv[++i];
             } else if (strcmp(argv[i], "--tui") == 0) {
                 force_tui = true;
+            } else if (strcmp(argv[i], "--no-update") == 0) {
+                no_update = true;
             } else if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
                 screenshot_path = argv[++i];
             } else {
@@ -99,6 +153,10 @@ int main(int argc, char **argv) {
             fprintf(stderr, "error: --screenshot requires GTK3/Cairo support (compiled with HAVE_GTK3=0)\n");
             return 1;
 #endif
+        }
+
+        if (!no_update) {
+            pop_update_auto_check();
         }
 
 #ifdef POP_HAVE_GTK3

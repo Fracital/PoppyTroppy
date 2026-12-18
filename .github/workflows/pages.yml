@@ -49,6 +49,8 @@ jobs:
           # Legacy HTML5 loader lives at /html5/ (fetches Haxe runtime from pages.eli.gift/pop/)
           cp -a loader/dist/. _site/html5/
           cp -a loader/dist/pages _site/pages
+          cp scripts/install.sh _site/install.sh
+          cp scripts/install.ps1 _site/install.ps1
           cat > _site/pop-config.json << 'EOF'
           {
             "api_base": "https://pages.eli.gift/pop/api",

@@ -4,6 +4,29 @@ PoppyTroppy is a clean-room server, native client foundation, headless protocol 
 
 Live instance: https://pages.eli.gift/pop/
 
+## Install the native CLI
+
+Linux and macOS (`linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`):
+
+```sh
+curl -fsSL https://fracital.github.io/PoppyTroppy/install.sh | sh
+```
+
+Windows (PowerShell 5.1+ or 7+, `windows-x64`):
+
+```powershell
+irm https://fracital.github.io/PoppyTroppy/install.ps1 | iex
+```
+
+Check the installed version or pull the latest build:
+
+```sh
+poppytroppy --version
+poppytroppy update
+```
+
+Set `POPPYTROPPY_INSTALL_DIR` before running the installer to override the default destination (`$HOME/.local/bin` on Linux/macOS, `%LOCALAPPDATA%\PoppyTroppy\bin` on Windows).
+
 ## Components
 
 - `server/poppytroppy-server`: C11 + SQLite3 backend server (default bind `0.0.0.0:8788`). Implements `game.managers.ServerCallManager` HTTP/1.1 endpoints and an RFC 6455 WebSocket SmartFoxServer 2X (SFS2X) binary multiplayer server on `/BlueBox/websocket`.

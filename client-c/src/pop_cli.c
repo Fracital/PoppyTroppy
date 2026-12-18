@@ -1,4 +1,6 @@
+#ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#endif
 
 #include "pop_cli.h"
 #include "pop_engine.h"
@@ -11,6 +13,11 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 #define POP_PATH_MAX        1024
 #define POP_MAX_SCENES      512
@@ -45,11 +52,20 @@ static const size_t k_playable_island_count =
     sizeof(k_playable_islands) / sizeof(k_playable_islands[0]);
 
 static double monotonic_ms(void) {
+#ifdef _WIN32
+    LARGE_INTEGER freq, now;
+    if (!QueryPerformanceFrequency(&freq) || freq.QuadPart == 0 ||
+        !QueryPerformanceCounter(&now)) {
+        return 0.0;
+    }
+    return (double)now.QuadPart * 1000.0 / (double)freq.QuadPart;
+#else
     struct timespec ts;
     if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
         return 0.0;
     }
     return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1000000.0;
+#endif
 }
 
 static bool ascii_ieq(const char *a, const char *b) {
@@ -1815,10 +1831,14 @@ int pop_cli_cmd_play(pop_arena_t *arena, const char *assets_dir, const char *ini
 
 void pop_cli_print_usage(const char *prog) {
     printf("Usage:\n");
+    printf("  %s [--scene <island/scene>] [--assets <dir>] [--tui] [--no-update]\n", prog);
+    printf("  %s --screenshot <out.png> [--scene <island/scene>] [--assets <dir>]\n", prog);
     printf("  %s inspect <bundle.xml>\n", prog);
     printf("  %s verify-all [--assets <dir>]\n", prog);
     printf("  %s playthrough <island|all> [--assets <dir>]\n", prog);
     printf("  %s play [--assets <dir>] [--scene hub/homeHub]\n", prog);
+    printf("  %s update [--check] [--force]\n", prog);
+    printf("  %s version | --version | -v\n", prog);
     printf("  %s <bundle.xml> [bundle2.xml ...]   (legacy scene summary)\n", prog);
     printf("\nDefault --assets: %s\n", POP_CLI_DEFAULT_ASSETS);
 }
