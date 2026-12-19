@@ -61,13 +61,20 @@
       text-decoration: none;
     }
 
+    .ns {
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-user-drag: none;
+    }
+
     /* Exact PowerMouse header card */
     .head {
+      box-sizing: content-box;
       position: relative;
       flex: none;
       display: table;
       width: calc(100% - 11px);
-      height: 75px;
+      height: 60px;
       border: 1px solid var(--pm-border);
       border-radius: 5px;
       background: #000 url('pm/header-background.png');
@@ -86,9 +93,11 @@
     }
 
     .git {
+      box-sizing: content-box;
       border: 2px solid var(--pm-on-accent);
       background: var(--pm-accent);
       border-radius: 10px;
+      display: block;
       width: 100px;
       height: 65px;
       text-align: center;
@@ -96,13 +105,16 @@
       font-weight: 600;
       color: var(--pm-on-accent);
       text-decoration: none;
-      line-height: 1.2;
+      user-drag: none;
+      -webkit-user-drag: none;
+      line-height: 65px;
       position: absolute;
       margin: auto;
       top: 0;
       bottom: 0;
       right: 20px;
       font-size: 10px;
+      transition: ease-in-out 0.2s;
     }
 
     .git:hover {
@@ -115,15 +127,9 @@
 
     .git.gitFork {
       display: flex;
-      flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 4px;
-      width: 100px;
-      height: 65px;
-      right: 20px;
-      font-size: 10px;
-      line-height: 1.2;
+      gap: 6px;
     }
 
     .gitMark {
@@ -134,6 +140,26 @@
       -webkit-mask: url('pm/icons/github.svg') center / contain no-repeat;
       mask: url('pm/icons/github.svg') center / contain no-repeat;
       pointer-events: none;
+    }
+
+    @media only screen and (max-width: 767px) {
+      .git.gitFork {
+        flex-direction: column;
+        gap: 4px;
+        line-height: 1.2;
+      }
+      .gitMark {
+        width: 20px;
+        height: 20px;
+      }
+    }
+
+    @media only screen and (min-width: 768px) {
+      .git {
+        font-size: 16px;
+        width: 200px;
+        height: 65px;
+      }
     }
 
     /* Exact PowerMouse full-height flex game card (zero scroll) */
@@ -3442,9 +3468,10 @@
   <div class="wrapper">
     <header class="head">
       <h1><a class="noStyle" draggable="false" href="./">PoppyTroppy</a></h1>
-      <a class="git gitFork" draggable="false" href="https://github.com/Fracital/PoppyTroppy" target="_blank" rel="noopener noreferrer">
-        <span class="gitMark" aria-hidden="true"></span>
-        <span>Fork us on GitHub</span>
+      <a class="noStyle" draggable="false" href="https://github.com/Fracital/PoppyTroppy" target="_blank" rel="noopener noreferrer">
+        <div class="ns git gitFork">
+          <span class="gitMark" aria-hidden="true"></span>Fork us on GitHub
+        </div>
       </a>
     </header>
 
