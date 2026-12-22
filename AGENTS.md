@@ -60,6 +60,7 @@ cd loader && npm ci && npm run build
 ./client-c/headless/poppytroppy-headless --host 127.0.0.1 --port 18789
 
 # Run CI on holywisp-ci (https://ci.eli.gift/, configured via .holywisp-ci.json)
+./scripts/ci.sh build && ./scripts/ci.sh test
 holywisp ci trigger poppytroppy --branch main
 holywisp ci latest poppytroppy
 ```
