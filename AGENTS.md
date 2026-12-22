@@ -35,7 +35,8 @@ client-c/headless Standalone C11 HTTP + SFS2X binary protocol verification clien
 loader/           esbuild web loader, PowerMouse-style UI shell, localized pages, and mods
 docs/             Architecture, API protocol, SFS2X wire format, defects, security, design
 scripts/          Asset fetcher (pulls game assets from Fracital/Poptropica)
-.github/          CI build/E2E workflows and auto-deployment to fg + edge
+.holywisp-ci.json  holywisp-ci pipeline config (https://ci.eli.gift/)
+.github/          GitHub Pages and cross-platform Release workflows
 ```
 
 ## Build and verification commands
@@ -51,13 +52,19 @@ make -C server clean all
 make -C client-c clean all
 make -C client-c/headless clean all
 
-# Build esbuild loader + typecheck
-cd loader && npm ci && npm run build && npx tsc --noEmit --strict
+# Build esbuild loader
+cd loader && npm ci && npm run build
 
 # Run headless E2E check against local C server
 ./server/poppytroppy-server --listen 127.0.0.1:18789 --db /tmp/test.db --snapshots ./assets-repo/api_snapshots &
 ./client-c/headless/poppytroppy-headless --host 127.0.0.1 --port 18789
+
+# Run CI on holywisp-ci (https://ci.eli.gift/, configured via .holywisp-ci.json)
+holywisp ci trigger poppytroppy --branch main
+holywisp ci latest poppytroppy
 ```
+
+Linux CI and deploy workflows migrated off GitHub Actions to `holywisp-ci` on 2026-12-22. Only `.github/workflows/pages.yml` and `.github/workflows/release.yml` remain on GitHub Actions.
 
 ## Security invariants
 
