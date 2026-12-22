@@ -1,7 +1,17 @@
 {
-  "steps": ["build", "test"],
-  "targets": ["linux-x64", "windows-x64"],
+  "steps": [
+    "build",
+    "test"
+  ],
+  "targets": [
+    "linux-x64",
+    "windows-x64"
+  ],
   "defaultBranch": "main",
   "autoShip": false,
-  "sandbox": true
+  "sandbox": true,
+  "commands": {
+    "build": "./scripts/ci.sh build",
+    "test": "./scripts/ci.sh test"
+  }
 }
