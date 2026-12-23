@@ -45,6 +45,19 @@ build_all() {
   ) >"$tmpdir/loader.log" 2>&1 &
   pids+=("$!"); names+=("loader")
 
+  local emcc_bin=""
+  if command -v emcc >/dev/null 2>&1; then
+    emcc_bin="$(command -v emcc)"
+  elif [ -x /home/dev/emsdk/upstream/emscripten/emcc ]; then
+    emcc_bin="/home/dev/emsdk/upstream/emscripten/emcc"
+  fi
+  if [ -n "$emcc_bin" ]; then
+    (
+      EM_CACHE="${TMPDIR:-/tmp}/pt-emcache" make -C client-c/wasm EMCC="$emcc_bin"
+    ) >"$tmpdir/wasm.log" 2>&1 &
+    pids+=("$!"); names+=("wasm")
+  fi
+
   local failed=0
   for i in "${!pids[@]}"; do
     local pid="${pids[$i]}"
@@ -138,6 +151,13 @@ test_all() {
   return "$failed"
 }
 
+cross_all() {
+  local tmpdir
+  tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/pt-ci-cross.XXXXXX")"
+  trap 'rm -rf "$tmpdir"' RETURN
+  ./scripts/release.sh --out "$tmpdir/release"
+}
+
 case "$cmd" in
   build)
     build_all
@@ -145,12 +165,15 @@ case "$cmd" in
   test)
     test_all
     ;;
+  cross)
+    cross_all
+    ;;
   all)
     build_all
     test_all
     ;;
   *)
-    echo "usage: $0 [build|test|all]" >&2
+    echo "usage: $0 [build|test|cross|all]" >&2
     exit 2
     ;;
 esac

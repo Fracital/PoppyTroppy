@@ -36,7 +36,8 @@ loader/           esbuild web loader, PowerMouse-style UI shell, localized pages
 docs/             Architecture, API protocol, SFS2X wire format, defects, security, design
 scripts/          Asset fetcher (pulls game assets from Fracital/Poptropica)
 .holywisp-ci.json  holywisp-ci pipeline config (https://ci.eli.gift/)
-.github/          GitHub Pages and cross-platform Release workflows
+scripts/ci.sh      Parallel devbox CI build, test, WASM, and cross-compile runner
+scripts/release.sh 5-platform native release builder and publisher (devbox)
 ```
 
 ## Build and verification commands
@@ -59,13 +60,15 @@ cd loader && npm ci && npm run build
 ./server/poppytroppy-server --listen 127.0.0.1:18789 --db /tmp/test.db --snapshots ./assets-repo/api_snapshots &
 ./client-c/headless/poppytroppy-headless --host 127.0.0.1 --port 18789
 
-# Run CI on holywisp-ci (https://ci.eli.gift/, configured via .holywisp-ci.json)
+# Run CI and 5-platform release builds on devbox (https://ci.eli.gift/, .holywisp-ci.json)
 ./scripts/ci.sh build && ./scripts/ci.sh test
+./scripts/ci.sh cross
+./scripts/release.sh --publish
 holywisp ci trigger poppytroppy --branch main
 holywisp ci latest poppytroppy
 ```
 
-Linux CI and deploy workflows migrated off GitHub Actions to `holywisp-ci` on 2026-12-22. Only `.github/workflows/pages.yml` and `.github/workflows/release.yml` remain on GitHub Actions.
+All GitHub Actions workflows were removed on 2026-12-23. CI, WASM (`popc`), and 5-platform native release builds run on devbox via `holywisp-ci`, `./scripts/ci.sh`, and `./scripts/release.sh`.
 
 ## Security invariants
 
